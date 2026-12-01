@@ -7,8 +7,8 @@
 // server lists through add / change / remove sequences; a seeded fuzz of
 // 6,000 mixed JSON and TOML edits; and the rename.
 //
-// Tests marked `todo` encode open round-5 findings (see the round-5 review).
-// Remove the `todo` option once each fix lands.
+// The 7 tests that were marked `todo` encoded the round-5 findings (see the
+// round-5 review). The fixes have landed, so they now run as normal tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -89,7 +89,7 @@ test('r5 secrets: passwords in user info next to reference hosts and ports are c
   }
 });
 
-test('r5 secrets: a token after an IPv6 literal host that is a reference is caught', { todo: 'R5-L1 open' }, () => {
+test('r5 secrets: a token after an IPv6 literal host that is a reference is caught', () => {
   assert.equal(looksLikeSecret(`https://[\${V6}]:8443/sse?token=${T}`, 'url'), true);
   assert.equal(looksLikeSecret('https://${USER}:hunter2hunter2@[${V6}]/x', 'url'), true);
 });
@@ -117,12 +117,12 @@ test('r5 mask: single-quoted TOML values under bare, quoted, dotted and inline-t
   assert.equal(maskLine(`model = 'o3'`), `model = 'o3'`);
 });
 
-test('r5 mask: a secret in a one-line \'\'\' or """ TOML string next to the change is masked', { todo: 'R5-M1 open' }, () => {
+test('r5 mask: a secret in a one-line \'\'\' or """ TOML string next to the change is masked', () => {
   assert.doesNotMatch(maskLine(`api_key = '''${S}'''`), /abc12345xyz02/);
   assert.doesNotMatch(maskLine(`api_key = """${S}"""`), /abc12345xyz02/);
 });
 
-test('r5 mask: user-scope diffs never print a secret from the rest of config.toml (\'\'\', """, multi-line, flag args)', { todo: 'R5-M1 open' }, async () => {
+test('r5 mask: user-scope diffs never print a secret from the rest of config.toml (\'\'\', """, multi-line, flag args)', async () => {
   const tails = {
     tripleLiteral: `model = "o3"\n\n[model_providers.az]\nname = "az"\napi_key = '''${S}'''\n`,
     tripleBasic: `model = "o3"\n\n[model_providers.az]\nname = "az"\napi_key = """${S}"""\n`,
@@ -195,7 +195,7 @@ test('r5 mask: \\u escapes anywhere in a token (first, middle, many, all, upper-
   assert.deepEqual(leaks, []);
 });
 
-test('r5 mask: a token written with \\/ escapes in a non-server key of ~/.claude.json is masked', { todo: 'R5-L2 open' }, async () => {
+test('r5 mask: a token written with \\/ escapes in a non-server key of ~/.claude.json is masked', async () => {
   const leaks = [];
   for (const v of [TOK.slice(0, 10) + '\\/' + TOK.slice(10), RND.slice(0, 8) + '\\/' + RND.slice(8)]) {
     const sb = sandbox();
@@ -289,7 +289,7 @@ test('r5 restore: a missing or folder backup copy stops with a clear message and
   }
 });
 
-test('r5 restore: a folder that can no longer be read gives a clean error, not a stack trace', { todo: 'R5-L3 open', skip: isRoot ? 'root can read any folder' : false }, () => {
+test('r5 restore: a folder that can no longer be read gives a clean error, not a stack trace', { skip: isRoot ? 'root can read any folder' : false }, () => {
   const sb = syncedUser(true);
   const dir = path.join(sb.home, '.cursor');
   fs.chmodSync(dir, 0);
@@ -303,7 +303,7 @@ test('r5 restore: a folder that can no longer be read gives a clean error, not a
   }
 });
 
-test('r5 restore: a named pipe where the file was is refused instead of hanging', { todo: 'R5-L4 open' }, () => {
+test('r5 restore: a named pipe where the file was is refused instead of hanging', () => {
   const sb = syncedUser(true);
   const f = path.join(sb.home, '.cursor', 'mcp.json');
   fs.rmSync(f);
@@ -341,7 +341,7 @@ test('r5 minified: add, change, remove, add on a one-line list with comments kee
   assert.deepEqual(parseJson(t, 'f'), { x: 1, mcpServers: { c: { command: 'c' }, d: { url: 'https://d.io' } }, z: [1] });
 });
 
-test('r5 minified: an empty one-line list stays on one line when a server is added', { todo: 'R5-L6 open' }, () => {
+test('r5 minified: an empty one-line list stays on one line when a server is added', () => {
   for (const start of ['{"mcpServers":{}}', '{"a":1,"mcpServers":{"x":{"command":"x"}}}']) {
     let t = start;
     if (start.includes('"x"')) t = editJson(t, [[['mcpServers', 'y'], { command: 'y' }]], [['mcpServers', 'x']], {}, 'f');
@@ -552,7 +552,7 @@ test('r5 fuzz: 6,000 mixed JSON and TOML edits all parse, keep other keys and ke
   assert.deepEqual(problems, []);
 });
 
-test('r5 TOML: removing a Codex server keeps the comment written above its table (as JSON does)', { todo: 'R5-L5 open (or document it under Limits)' }, () => {
+test('r5 TOML: removing a Codex server keeps the comment written above its table (as JSON does)', () => {
   const text = 'model = "o3"\n\n# about a\n[mcp_servers.a]\ncommand = "x"\n\n[mcp_servers.b]\ncommand = "y"\n';
   const out = editToml(text, {}, ['a'], 'c.toml');
   assert.match(out, /# about a/);
