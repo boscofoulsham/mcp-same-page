@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import { CLIENTS, getClient } from './clients/index.js';
 import { serverForClient, sameServer, Skip, ConfigError } from './model.js';
 import { findSecrets, formatPath, secretFragments } from './secrets.js';
-import { isReadOnly, realTarget } from './backup.js';
+import { isReadOnly, realTarget, realLocation, isInside } from './backup.js';
+import path from 'node:path';
 import { parseJson, editJson, getPath } from './jsonfile.js';
 import { parseToml, editToml } from './tomlfile.js';
 
@@ -65,7 +66,26 @@ export function buildPlan(cfg, opts, baseCtx) {
     );
   }
 
-  for (const client of selectClients(scfg, opts, ctx)) {
+  // config mistakes (typos, enabled: "false") stop everything before any client is looked at
+  const selected = selectClients(scfg, opts, ctx);
+  const configErrors = new Set();
+  for (const client of selected) {
+    for (const [name, raw] of Object.entries(cfg.servers)) {
+      try {
+        serverForClient(name, raw, client.id);
+      } catch (e) {
+        if (e instanceof ConfigError) configErrors.add(e.message);
+        else throw e;
+      }
+    }
+  }
+  if (configErrors.size) {
+    result.configErrors = [...configErrors];
+    result.errors.push(...configErrors);
+    return result;
+  }
+
+  for (const client of selected) {
     const cp = { client, changes: [], skipped: [], warnings: [], extras: [], resolved: [] };
     result.clients.push(cp);
     const pathFn = client.paths[scope];
@@ -75,6 +95,29 @@ export function buildPlan(cfg, opts, baseCtx) {
       continue;
     }
     cp.file = pathFn(ctx);
+    // symlinks: user files often point into a dotfiles repo (fine, written through);
+    // a project file pointing outside the project, or at nothing, is refused
+    // (compared against the real path of the project / home folder, since that folder
+    // itself may sit behind a symlink, like /var -> /private/var on macOS)
+    const loc = realLocation(cp.file);
+    const base = scope === 'project' ? cfg.projectDir : ctx.home;
+    const rel = path.relative(base, cp.file);
+    const plain = rel.startsWith('..') || path.isAbsolute(rel)
+      ? path.join(realLocation(path.dirname(cp.file)).real, path.basename(cp.file))
+      : path.join(realLocation(base).real, rel);
+    if (loc.real !== plain || loc.dangling) cp.via = loc.real;
+    if (scope === 'project' && cp.via) {
+      const root = realLocation(cfg.projectDir).real;
+      let why = null;
+      if (loc.dangling) why = `is a broken symlink to ${loc.real}; mcp-sync won't create a file through it`;
+      else if (!isInside(loc.real, root)) why = `is a symlink to ${loc.real}, outside the project; mcp-sync won't write through it in project scope`;
+      if (why) {
+        cp.status = 'error';
+        cp.error = why;
+        result.errors.push(`${client.id}: ${cp.file} ${why}`);
+        continue;
+      }
+    }
     let current;
     try {
       current = readClientServers(client, cp.file);
@@ -88,7 +131,7 @@ export function buildPlan(cfg, opts, baseCtx) {
     cp.before = current.text ?? '';
     // never echo secrets that are already sitting in the client file
     for (const v of secretFragments(current.servers)) result.redact.add(v);
-    if (cp.before.length < 1_000_000) for (const v of secretFragments(current.doc)) result.redact.add(v);
+    // (every diff line is also masked on output, so the rest of a big file is covered too)
 
     const sets = {};
     const removes = [];
@@ -107,7 +150,7 @@ export function buildPlan(cfg, opts, baseCtx) {
       if (!s) continue;
       managed.add(name);
       if (!s.enabled && !client.canDisable) {
-        if (current.servers[name] !== undefined) {
+        if (Object.hasOwn(current.servers, name)) {
           removes.push(name);
           cp.changes.push({ name, kind: 'removed', why: 'disabled in mcp.yml' });
         }
@@ -135,7 +178,7 @@ export function buildPlan(cfg, opts, baseCtx) {
         for (const v of sctx.resolved) if ((ctx.env[v] ?? '').length >= 4) result.redact.add(ctx.env[v]);
       }
       sets[name] = native;
-      const raw0 = current.servers[name];
+      const raw0 = Object.hasOwn(current.servers, name) ? current.servers[name] : undefined;
       const cur = raw0 !== undefined && client.normalizeCurrent ? client.normalizeCurrent(raw0) : raw0;
       if (cur === undefined) cp.changes.push({ name, kind: 'added' });
       else if (!sameServer(cur, native)) {
@@ -149,7 +192,7 @@ export function buildPlan(cfg, opts, baseCtx) {
     }
     for (const name of Object.keys(current.servers)) {
       if (managed.has(name)) continue;
-      if (cfg.servers[name] !== undefined) continue; // in mcp.yml but not for this client: leave it
+      if (Object.hasOwn(cfg.servers, name)) continue; // in mcp.yml but not for this client: leave it
       if (opts.prune) {
         removes.push(name);
         cp.changes.push({ name, kind: 'removed', why: '--prune' });

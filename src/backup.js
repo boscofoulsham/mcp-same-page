@@ -19,16 +19,36 @@ export class ChangedError extends Error {}
  * a dotfiles repo; writing must go to the target, not replace the link.
  */
 export function realTarget(file) {
+  return realLocation(file).real;
+}
+
+/**
+ * Where a write to `file` would really land, following symlinks on the file
+ * and on its folders. dangling: the file is a symlink to nothing.
+ */
+export function realLocation(file) {
+  const abs = path.resolve(file);
+  let st;
   try {
-    return fs.realpathSync(file);
+    st = fs.lstatSync(abs);
   } catch {
-    try {
-      if (fs.lstatSync(file).isSymbolicLink()) return path.resolve(path.dirname(file), fs.readlinkSync(file));
-    } catch {
-      /* doesn't exist */
-    }
-    return file;
+    st = null;
   }
+  if (st?.isSymbolicLink()) {
+    try {
+      return { real: fs.realpathSync(abs), dangling: false };
+    } catch {
+      return { real: realLocation(path.resolve(path.dirname(abs), fs.readlinkSync(abs))).real, dangling: true };
+    }
+  }
+  if (st) return { real: fs.realpathSync(abs), dangling: false };
+  const parent = path.dirname(abs);
+  if (parent === abs) return { real: abs, dangling: false };
+  return { real: path.join(realLocation(parent).real, path.basename(abs)), dangling: false };
+}
+
+export function isInside(p, root) {
+  return p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }
 
 export function readOrNull(file) {
@@ -108,6 +128,7 @@ export function writeFileAtomic(file, text, { expected, mode: newMode } = {}) {
     } catch {
       /* already gone */
     }
+    removeEmptyDirs(path.dirname(target), createdDir); // don't leave a new empty .cursor/ behind
     throw e;
   }
   return createdDir;
@@ -117,10 +138,14 @@ export function writeFileAtomic(file, text, { expected, mode: newMode } = {}) {
 export function removeCreated(file, createdDir) {
   const target = realTarget(file);
   if (fs.existsSync(target)) fs.unlinkSync(target);
+  removeEmptyDirs(path.dirname(target), createdDir);
+}
+
+/** rmdir dir and its parents up to and including createdDir, while they're empty. */
+function removeEmptyDirs(dir, createdDir) {
   if (!createdDir) return;
-  let dir = path.dirname(target);
   const stop = path.dirname(createdDir);
-  while (dir.startsWith(createdDir) && dir !== stop) {
+  while (isInside(dir, createdDir) && dir !== stop) {
     try {
       fs.rmdirSync(dir);
     } catch {

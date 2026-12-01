@@ -9,6 +9,7 @@ import { unifiedDiff } from './diff.js';
 import { startBackup, backupFile, recordWrite, writeFileAtomic, latestBackup, removeCreated, markBackup, readOrNull, hash } from './backup.js';
 import { importFrom, renderYaml } from './import.js';
 import { ConfigError } from './model.js';
+import { maskLine } from './secrets.js';
 
 const require = createRequire(import.meta.url);
 const VERSION = require('../package.json').version;
@@ -94,6 +95,21 @@ function display(file, ctx, projectDir) {
   return file;
 }
 
+/** Show a resolved path relative to the real cwd / home when it's under them. */
+function showReal(real, ctx) {
+  let cwd = ctx.cwd;
+  let home = ctx.home;
+  try {
+    cwd = fs.realpathSync(ctx.cwd);
+    home = fs.realpathSync(ctx.home);
+  } catch {
+    /* keep as given */
+  }
+  if (real.startsWith(cwd + path.sep)) return path.relative(cwd, real);
+  if (real.startsWith(home + path.sep)) return '~' + path.sep + path.relative(home, real);
+  return real;
+}
+
 export async function main(argv, io = {}) {
   const out = io.stdout ?? ((s) => process.stdout.write(s + '\n'));
   const err = io.stderr ?? ((s) => process.stderr.write(s + '\n'));
@@ -172,6 +188,11 @@ function runSync(opts, ctx, ui, statusOnly) {
   out(`${display(cfg.file, ctx, ctx.cwd)} · ${n} server${n === 1 ? '' : 's'} · ${plan.scope} scope`);
   out('');
 
+  if (plan.configErrors) {
+    for (const e of plan.configErrors) err(c('31', `error: ${e}`));
+    err('Nothing written: fix mcp.yml first.');
+    return 1;
+  }
   if (!plan.clients.length) {
     out('No clients selected. None were detected on this machine for this scope.');
     out('Add a `clients:` list to mcp.yml or pass --only <ids>. See `npx mcp-sync clients`.');
@@ -193,7 +214,7 @@ function runSync(opts, ctx, ui, statusOnly) {
       case 'create': {
         const summary = p.changes.map((ch) => (ch.kind === 'added' ? '+' : ch.kind === 'removed' ? '-' : '~') + ch.name).join(' ');
         const verb = p.status === 'create' ? 'create' : 'update';
-        line = `${c('33', verb.padEnd(8))} ${id}  ${file}  ${summary}`;
+        line = `${c('33', verb.padEnd(8))} ${id}  ${file}  ${summary}${p.via ? `  (via symlink -> ${showReal(p.via, ctx)})` : ''}`;
         pending.push(p);
         break;
       }
@@ -238,7 +259,7 @@ function runSync(opts, ctx, ui, statusOnly) {
   const redact = (text) => {
     let t = text;
     for (const v of [...plan.redact].sort((a, b) => b.length - a.length)) t = t.split(v).join('***');
-    return t;
+    return t.split('\n').map(maskLine).join('\n');
   };
   for (const p of pending) {
     out('');
@@ -255,9 +276,10 @@ function runSync(opts, ctx, ui, statusOnly) {
     return 0;
   }
   // All or nothing: if any file fails, the ones already written are put back.
-  const backup = startBackup(ctx);
+  let backup = null;
   const written = [];
   try {
+    backup = startBackup(ctx);
     for (const p of pending) {
       const entry = backupFile(backup, p.file);
       // a new file that holds values resolved from the environment is private
@@ -267,7 +289,7 @@ function runSync(opts, ctx, ui, statusOnly) {
       written.push({ p, entry, createdDir });
     }
   } catch (e) {
-    err(c('31', `error: ${e.message}`));
+    err(c('31', `error: ${backup ? '' : 'could not create the backup folder, so nothing was written: '}${e.message}`));
     const stuck = [];
     for (const { p, entry, createdDir } of written.reverse()) {
       try {
@@ -277,6 +299,7 @@ function runSync(opts, ctx, ui, statusOnly) {
         stuck.push(p.file);
       }
     }
+    if (!backup) return 1;
     if (stuck.length) {
       err(`Could not undo ${stuck.map((f) => display(f, ctx, cfg.projectDir)).join(', ')}. Run \`npx mcp-sync restore --yes\` to put the backups back.`);
     } else {
@@ -367,7 +390,7 @@ function runClients(opts, ctx, ui) {
 }
 
 function runRestore(opts, ctx, ui) {
-  const { out, err } = ui;
+  const { out, err, c } = ui;
   const last = latestBackup(ctx);
   if (!last) {
     out('No backups found.');
@@ -392,13 +415,25 @@ function runRestore(opts, ctx, ui) {
     return 0;
   }
   let skipped = 0;
+  const done = [];
   for (const e of plan) {
     if (e.changed && !opts.force) {
       skipped++;
       continue;
     }
-    if (e.existed) writeFileAtomic(e.file, fs.readFileSync(e.backup, 'utf8'));
-    else removeCreated(e.file, e.createdDir);
+    try {
+      if (e.existed) writeFileAtomic(e.file, fs.readFileSync(e.backup, 'utf8'));
+      else removeCreated(e.file, e.createdDir);
+      done.push(e.file);
+    } catch (x) {
+      err(c('31', `error: ${x.message}`));
+      const left = plan.filter((p) => !done.includes(p.file) && !(p.changed && !opts.force));
+      err(
+        `Restore stopped part-way. ${done.length ? `Put back: ${done.map((f) => display(f, ctx, ctx.cwd)).join(', ')}. ` : ''}` +
+          `Not yet: ${left.map((p) => display(p.file, ctx, ctx.cwd)).join(', ')}. The backup copies are still in ${display(last.dir, ctx)}; fix the problem and run \`npx mcp-sync restore --yes\` again.`
+      );
+      return 1;
+    }
   }
   markBackup(last, 'restored');
   if (skipped) {
