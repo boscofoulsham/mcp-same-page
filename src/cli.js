@@ -6,7 +6,7 @@ import { CLIENTS, PLANNED, parseClientList, getClient } from './clients/index.js
 import { findConfig, loadConfig, userConfigPath } from './config.js';
 import { buildPlan } from './plan.js';
 import { unifiedDiff } from './diff.js';
-import { startBackup, backupFile, writeFileAtomic, latestBackup } from './backup.js';
+import { startBackup, backupFile, recordWrite, writeFileAtomic, latestBackup, removeCreated, markBackup, readOrNull, hash } from './backup.js';
 import { importFrom, renderYaml } from './import.js';
 import { ConfigError } from './model.js';
 
@@ -252,12 +252,46 @@ function runSync(opts, ctx, ui, statusOnly) {
     out(`Dry run: nothing written. Run \`npx mcp-sync --yes\` to write ${pending.length} file${pending.length === 1 ? '' : 's'}.`);
     return 0;
   }
+  // All or nothing: if any file fails, the ones already written are put back.
   const backup = startBackup(ctx);
-  for (const p of pending) {
-    backupFile(backup, p.file);
-    writeFileAtomic(p.file, p.after);
-    out(`${c('32', 'wrote')} ${display(p.file, ctx, cfg.projectDir)}`);
+  const written = [];
+  try {
+    for (const p of pending) {
+      const entry = backupFile(backup, p.file);
+      // a new file that holds values resolved from the environment is private
+      const mode = !p.exists && p.resolved.length ? 0o600 : undefined;
+      const createdDir = writeFileAtomic(p.file, p.after, { expected: p.exists ? p.before : null, mode });
+      recordWrite(backup, entry, p.after, createdDir);
+      written.push({ p, entry, createdDir });
+    }
+  } catch (e) {
+    err(c('31', `error: ${e.message}`));
+    const stuck = [];
+    for (const { p, entry, createdDir } of written.reverse()) {
+      try {
+        if (entry.existed) writeFileAtomic(p.file, fs.readFileSync(entry.backup, 'utf8'));
+        else removeCreated(p.file, createdDir);
+      } catch {
+        stuck.push(p.file);
+      }
+    }
+    if (stuck.length) {
+      err(`Could not undo ${stuck.map((f) => display(f, ctx, cfg.projectDir)).join(', ')}. Run \`npx mcp-sync restore --yes\` to put the backups back.`);
+    } else {
+      try {
+        markBackup(backup, 'rolled-back');
+      } catch {
+        /* leave it */
+      }
+      err(
+        written.length
+          ? `Rolled back: restored the ${written.length} file${written.length === 1 ? '' : 's'} already written from the backup. Nothing was changed. Run mcp-sync again.`
+          : 'Nothing was changed. Run mcp-sync again.'
+      );
+    }
+    return 1;
   }
+  for (const { p } of written) out(`${c('32', 'wrote')} ${display(p.file, ctx, cfg.projectDir)}`);
   out(`Backups in ${display(backup.dir, ctx)} (undo with \`npx mcp-sync restore --yes\`).`);
   return 0;
 }
@@ -331,25 +365,44 @@ function runClients(opts, ctx, ui) {
 }
 
 function runRestore(opts, ctx, ui) {
-  const { out } = ui;
+  const { out, err } = ui;
   const last = latestBackup(ctx);
   if (!last) {
     out('No backups found.');
     return 1;
   }
   out(`Latest backup: ${display(last.dir, ctx)}`);
-  for (const e of last.entries) {
-    out(`  ${e.existed ? 'restore' : 'remove '} ${display(e.file, ctx)}${e.existed ? '' : '  (mcp-sync created it)'}`);
+  // a file that changed after mcp-sync wrote it (Claude Code rewrites ~/.claude.json
+  // all the time) would lose those changes, so it's skipped unless --force
+  const plan = last.entries.map((e) => {
+    const now = readOrNull(e.file);
+    const changed = e.afterHash !== undefined && now !== null && hash(now) !== e.afterHash;
+    return { ...e, changed, gone: now === null };
+  });
+  for (const e of plan) {
+    const what = e.existed ? 'restore' : 'remove ';
+    let note = e.existed ? '' : '  (mcp-sync created it)';
+    if (e.changed) note = opts.force ? '  (changed since mcp-sync wrote it; --force: overwriting)' : '  (changed since mcp-sync wrote it; skipped, --force to overwrite)';
+    out(`  ${what} ${display(e.file, ctx, ctx.cwd)}${note}`);
   }
   if (!opts.yes) {
     out('Dry run: nothing changed. Run `npx mcp-sync restore --yes` to put these back.');
     return 0;
   }
-  for (const e of last.entries) {
-    if (e.existed) writeFileAtomic(e.file, fs.readFileSync(e.backup));
-    else if (fs.existsSync(e.file)) fs.unlinkSync(e.file);
+  let skipped = 0;
+  for (const e of plan) {
+    if (e.changed && !opts.force) {
+      skipped++;
+      continue;
+    }
+    if (e.existed) writeFileAtomic(e.file, fs.readFileSync(e.backup, 'utf8'));
+    else removeCreated(e.file, e.createdDir);
   }
-  fs.renameSync(last.dir, `${last.dir}-restored`);
+  markBackup(last, 'restored');
+  if (skipped) {
+    err(`Restored, except ${skipped} file${skipped === 1 ? '' : 's'} changed since mcp-sync wrote ${skipped === 1 ? 'it' : 'them'}. The backup copies are in ${display(last.dir + '-restored', ctx)}.`);
+    return 1;
+  }
   out('Restored.');
   return 0;
 }

@@ -128,3 +128,27 @@ export function findSecrets(obj, path = []) {
 export function formatPath(path) {
   return path.map((p) => (typeof p === 'number' ? `[${p}]` : /^[A-Za-z0-9_-]+$/.test(p) ? `.${p}` : `["${p}"]`)).join('').replace(/^\./, '');
 }
+
+/**
+ * Strings to mask in terminal output: each secret-looking value, plus the
+ * token-like pieces inside it ("Bearer abc" -> "abc", URL parts, defaults).
+ */
+export function secretFragments(obj) {
+  const out = new Set();
+  let hits;
+  try {
+    hits = findSecrets(obj);
+  } catch {
+    return out;
+  }
+  for (const h of hits) {
+    const v = h.path.reduce((o, k) => o?.[k], obj);
+    if (typeof v !== 'string') continue;
+    out.add(v);
+    for (const piece of v.split(/[\s:=/@?&,"'{}]+|\$\{|:-/)) {
+      if (piece.length >= 8 && (looksLikeSecret(piece) || looksRandom(piece) || TOKEN_PATTERNS.some((re) => re.test(piece)))) out.add(piece);
+    }
+    if (h.key && looksLikeSecret(v, h.key) && !/\s/.test(v)) out.add(v);
+  }
+  return out;
+}

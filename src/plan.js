@@ -3,7 +3,8 @@
 import fs from 'node:fs';
 import { CLIENTS, getClient } from './clients/index.js';
 import { serverForClient, sameServer, Skip, ConfigError } from './model.js';
-import { findSecrets, formatPath } from './secrets.js';
+import { findSecrets, formatPath, secretFragments } from './secrets.js';
+import { isReadOnly, realTarget } from './backup.js';
 import { parseJson, editJson, getPath } from './jsonfile.js';
 import { parseToml, editToml } from './tomlfile.js';
 
@@ -41,6 +42,7 @@ export function buildPlan(cfg, opts, baseCtx) {
   const scfg = { ...cfg, scope };
   // values never echoed to the terminal: literal secrets and resolved env values
   const result = { scope, clients: [], secretIssues: [], errors: [], redact: new Set() };
+  for (const v of secretFragments(cfg.servers)) result.redact.add(v);
 
   // secrets: checked once per server, against everything that could be written
   const secretServers = new Set();
@@ -48,12 +50,6 @@ export function buildPlan(cfg, opts, baseCtx) {
     for (const hit of findSecrets(raw)) {
       const where = `servers.${name}.${formatPath(hit.path)}`;
       result.secretIssues.push({ server: name, where });
-      const v = hit.path.reduce((o, k) => o?.[k], raw);
-      if (typeof v === 'string') {
-        result.redact.add(v);
-        const tail = /^(?:--?[A-Za-z0-9_-]+=|(?:bearer|token|basic)\s+)(.+)$/i.exec(v);
-        if (tail) result.redact.add(tail[1]);
-      }
       secretServers.add(name);
     }
   }
@@ -87,6 +83,9 @@ export function buildPlan(cfg, opts, baseCtx) {
     }
     cp.exists = current.text !== null;
     cp.before = current.text ?? '';
+    // never echo secrets that are already sitting in the client file
+    for (const v of secretFragments(current.servers)) result.redact.add(v);
+    if (cp.before.length < 1_000_000) for (const v of secretFragments(current.doc)) result.redact.add(v);
 
     const sets = {};
     const removes = [];
@@ -133,9 +132,16 @@ export function buildPlan(cfg, opts, baseCtx) {
         for (const v of sctx.resolved) if ((ctx.env[v] ?? '').length >= 4) result.redact.add(ctx.env[v]);
       }
       sets[name] = native;
-      const cur = current.servers[name];
+      const raw0 = current.servers[name];
+      const cur = raw0 !== undefined && client.normalizeCurrent ? client.normalizeCurrent(raw0) : raw0;
       if (cur === undefined) cp.changes.push({ name, kind: 'added' });
-      else if (!sameServer(cur, native)) cp.changes.push({ name, kind: 'changed' });
+      else if (!sameServer(cur, native)) {
+        cp.changes.push({ name, kind: 'changed' });
+        const dropped = cur && typeof cur === 'object' ? Object.keys(cur).filter((k) => native[k] === undefined) : [];
+        if (dropped.length) {
+          cp.warnings.push(`${name}: drops ${dropped.join(', ')} (not in mcp.yml; keep them with overrides.${client.id}.native)`);
+        }
+      }
       else if (client.extraRemovals?.(current.doc, name).length) cp.changes.push({ name, kind: 'changed', why: 'moved to the current format' });
     }
     for (const name of Object.keys(current.servers)) {
@@ -171,6 +177,11 @@ export function buildPlan(cfg, opts, baseCtx) {
       }
       cp.status = cp.exists ? 'changed' : 'create';
       cp.count = Object.keys(sets).length;
+      if (cp.exists && isReadOnly(realTarget(cp.file)) && !opts.force) {
+        cp.status = 'error';
+        cp.error = 'file is read-only, so it was left alone (chmod u+w to allow it, or pass --force)';
+        result.errors.push(`${client.id}: ${cp.file} is read-only. chmod u+w it or pass --force.`);
+      }
     } catch (e) {
       cp.status = 'error';
       cp.error = e.message;
