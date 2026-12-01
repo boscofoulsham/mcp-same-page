@@ -1,0 +1,51 @@
+{
+  "name": "mcp-sync",
+  "version": "0.1.0",
+  "description": "Define MCP servers once in mcp.yml and write the right config for Claude Code, Codex, Gemini CLI, Cursor, VS Code, opencode, Zed and more.",
+  "type": "module",
+  "bin": {
+    "mcp-sync": "bin/mcp-sync.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/boscofoulsham/mcp-sync.git"
+  },
+  "homepage": "https://github.com/boscofoulsham/mcp-sync#readme",
+  "bugs": {
+    "url": "https://github.com/boscofoulsham/mcp-sync/issues"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "mcp-servers",
+    "claude-code",
+    "codex",
+    "gemini-cli",
+    "cursor",
+    "vscode",
+    "opencode",
+    "zed",
+    "config",
+    "sync",
+    "cli"
+  ],
+  "author": "Bosco Foulsham",
+  "license": "MIT",
+  "dependencies": {
+    "jsonc-parser": "^3.3.1",
+    "smol-toml": "^1.9.1",
+    "yaml": "^2.9.1"
+  }
+}
