@@ -176,15 +176,15 @@ Each writer cites the official doc it follows in a comment at the top of its fil
 3. Reads the client's current file and compares server by server.
 4. Edits only the server entries it manages. JSON and JSONC files are edited in place with [jsonc-parser](https://github.com/microsoft/node-jsonc-parser), so comments and other settings stay. For Codex's `config.toml` it swaps out just the `[mcp_servers.<name>]` tables and keeps the comments around them. Either way the result is re-parsed and compared with what was intended; if anything else changed, nothing is written.
 5. Servers in a client file that aren't in `mcp.yml` are left alone unless you pass `--prune`. If a managed entry has keys you added by hand, the dry run says they'll be dropped.
-6. Before writing, each file is copied to `~/.mcp-sync/backups/<timestamp>/`. The new text goes to a temp file next to the real one, and the file is re-read just before it's swapped in: if another program changed it in the meantime, nothing is written. Symlinks (dotfiles setups) are written through to their target, file modes are kept, and read-only files are refused unless you pass `--force`.
+6. Before writing, each file is copied to `~/.mcp-sync/backups/<timestamp>/`. The new text goes to a temp file next to the real one, and the file is re-read just before it's swapped in: if another program changed it in the meantime, nothing is written. Symlinked user files (dotfiles setups) are written through to their target and shown as `(via symlink -> ...)`. In project scope, a symlink that points outside the project, or at nothing, is refused, so a cloned repo can't make mcp-sync edit files elsewhere. File modes are kept, and read-only files are refused unless you pass `--force`.
 7. If any file fails to write, the ones already written are put back from the backup, so a run changes everything or nothing.
 
 ## Secrets
 
 - `mcp.yml` and project files get committed, so use `${VAR}` references for tokens.
-- If a value in `mcp.yml` looks like a secret, project-scope writes are refused until you replace it or pass `--allow-secrets`. User-scope writes go ahead with a warning. It checks for known token prefixes, `Bearer <literal>` anywhere in a string (including `--header "Authorization: Bearer ..."` args for `mcp-remote`), `Name: value` header strings, secret-ish key names with literal values, long random strings, `${VAR:-default}` defaults, and tokens in URLs (path segments, `user:pass@`, query params).
+- If a value in `mcp.yml` looks like a secret, project-scope writes are refused until you replace it or pass `--allow-secrets`. User-scope writes go ahead with a warning. It checks for known token prefixes, `Bearer <literal>` anywhere in a string (including `--header "Authorization: Bearer ..."` args for `mcp-remote`), `Name: value` header strings, JSON-encoded header blobs (`'{"X-Api-Key": "..."}'`), secret-ish key names with literal values, long random strings, `${VAR:-default}` defaults, and tokens in URLs (path segments, `user:pass@`, query params, `#access_token=`).
 - `import` swaps literal secrets for `${VAR}` references and prints the variable names to export (never the values). A URL with a token in its path or a password becomes `${NAME_URL}` as a whole. `--keep-secrets` turns this off.
-- Diffs mask secret-looking values from `mcp.yml`, from the existing client files, and any values pulled from your environment.
+- Diffs mask secret-looking values from `mcp.yml`, from the existing client files, and any values pulled from your environment. Every diff line is also checked on its own, so a key elsewhere in a large `~/.claude.json` isn't printed either.
 - A new file that holds values resolved from your environment is created readable only by you (`0600`).
 
 ## Limits
@@ -199,7 +199,8 @@ Each writer cites the official doc it follows in a comment at the top of its fil
 - **Cursor and VS Code** predefined variables like `${workspaceFolder}` are passed through to those two clients. Other clients see them as ordinary env vars.
 - Gemini's bare `$VAR` is rewritten as `${VAR}` (same meaning) the first time mcp-sync writes that server.
 - Inserting a server can reflow the line it's inserted after, if that line was a one-line JSON object. The diff shows it.
-- Secret detection is a heuristic. It can miss things, and it flags things that aren't secrets (a UUID in a URL path, say). Pass `--allow-secrets` if you're sure.
+- Secret detection is a heuristic. It can miss things (a short token in a URL path, say), and it flags things that aren't secrets (a UUID in a URL path). Pass `--allow-secrets` if you're sure.
+- Removing a server that sits next to a trailing comma deletes the stray comma by hand. Everything else in the file stays as it was.
 - In a Codex table that mcp-sync rewrites, standalone comments are kept but moved below the new table, and comments at the end of a key line (`x = 1 # note`) are lost.
 - `restore` undoes the most recent write, whichever project it was in. It lists the files first, so check the list before adding `--yes`.
 - The check for files changed by another program happens just before each file is swapped in. A write that lands in the few milliseconds after that check can still be lost.
