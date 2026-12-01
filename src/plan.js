@@ -22,7 +22,10 @@ export function readClientServers(client, file) {
   if (text === null) return { text: null, doc: {}, servers: {} };
   const doc = client.format === 'toml' ? parseToml(text, file) : parseJson(text, file);
   const servers = client.readServers ? client.readServers(doc) : getPath(doc, client.container) ?? {};
-  return { text, doc, servers: servers && typeof servers === 'object' ? servers : {} };
+  if (servers === null || typeof servers !== 'object' || Array.isArray(servers)) {
+    throw new Error(`${file}: "${client.container.join('.')}" should be an object but isn't; fix it by hand before syncing`);
+  }
+  return { text, doc, servers };
 }
 
 /** Which clients to sync: --only, else mcp.yml `clients:`, else the ones installed here. */
