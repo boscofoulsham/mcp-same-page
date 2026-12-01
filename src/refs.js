@@ -11,6 +11,11 @@
 
 const REF_RE = /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}/g;
 
+// Predefined variables that Cursor and VS Code expand themselves
+// (https://cursor.com/docs/mcp "Config interpolation"). For those two clients
+// they are passed through untouched instead of being treated as env vars.
+export const EDITOR_VARS = new Set(['workspaceFolder', 'workspaceFolderBasename', 'userHome', 'pathSeparator']);
+
 /** Split a string into literal text and env references. */
 export function parseRefs(str) {
   const parts = [];
@@ -54,7 +59,11 @@ export class RefError extends Error {}
  */
 export function renderRefs(str, style, ctx) {
   if (typeof str !== 'string' || !hasRefs(str)) return { value: str, resolved: [] };
-  const parts = parseRefs(str);
+  let parts = parseRefs(str);
+  if (style === 'vscode') {
+    parts = parts.map((p) => (p.ref && EDITOR_VARS.has(p.ref) && p.def === undefined ? { text: `\${${p.ref}}` } : p));
+    if (!parts.some((p) => p.ref)) return { value: parts.map((p) => p.text).join(''), resolved: [] };
+  }
   const native = style !== 'none' && (style === 'posix' || parts.every((p) => !p.ref || p.def === undefined));
   if (native) {
     const value = parts

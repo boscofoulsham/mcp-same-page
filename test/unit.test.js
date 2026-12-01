@@ -1,0 +1,144 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseRefs, renderRefs, toCanonical, RefError } from '../src/refs.js';
+import { looksLikeSecret, findSecrets } from '../src/secrets.js';
+import { editToml, parseToml } from '../src/tomlfile.js';
+import { editJson, parseJson } from '../src/jsonfile.js';
+import { normalizeServer, serverForClient, ConfigError } from '../src/model.js';
+import { unifiedDiff } from '../src/diff.js';
+import { extractSecrets } from '../src/import.js';
+import { fixture } from './helpers.js';
+
+test('refs: parse and render per client style', () => {
+  assert.deepEqual(parseRefs('Bearer ${TOKEN}'), [{ text: 'Bearer ' }, { ref: 'TOKEN', def: undefined }]);
+  const ctx = { allowResolve: false, env: {} };
+  assert.equal(renderRefs('Bearer ${TOKEN}', 'posix', ctx).value, 'Bearer ${TOKEN}');
+  assert.equal(renderRefs('Bearer ${TOKEN}', 'vscode', ctx).value, 'Bearer ${env:TOKEN}');
+  assert.equal(renderRefs('Bearer ${TOKEN}', 'opencode', ctx).value, 'Bearer {env:TOKEN}');
+  assert.equal(renderRefs('${URL:-http://x}/mcp', 'posix', ctx).value, '${URL:-http://x}/mcp');
+  assert.equal(renderRefs('${workspaceFolder}/a.py', 'vscode', ctx).value, '${workspaceFolder}/a.py');
+});
+
+test('refs: clients without expansion resolve from env in user scope, refuse in project scope', () => {
+  assert.equal(renderRefs('${TOKEN}', 'none', { allowResolve: true, env: { TOKEN: 'abc' } }).value, 'abc');
+  assert.equal(renderRefs('${URL:-http://x}', 'vscode', { allowResolve: true, env: {} }).value, 'http://x');
+  assert.throws(() => renderRefs('${TOKEN}', 'none', { allowResolve: false, env: { TOKEN: 'abc' } }), RefError);
+  assert.throws(() => renderRefs('${TOKEN}', 'none', { allowResolve: true, env: {} }), /not set/);
+});
+
+test('refs: client syntax back to canonical', () => {
+  assert.equal(toCanonical('Bearer ${env:X}', 'vscode'), 'Bearer ${X}');
+  assert.equal(toCanonical('{env:X}', 'opencode'), '${X}');
+  assert.equal(toCanonical('$MY_TOKEN', 'gemini'), '${MY_TOKEN}');
+  assert.equal(toCanonical('${ALREADY}', 'gemini'), '${ALREADY}');
+});
+
+test('secrets: catches real-looking tokens, ignores references and ordinary values', () => {
+  assert.ok(looksLikeSecret('ghp_notarealtoken00000000000'));
+  assert.ok(looksLikeSecret('sk-proj-abcdefghijklmnopqrstuvwx'));
+  assert.ok(looksLikeSecret('Bearer abcdefghijklmnop1234'));
+  assert.ok(looksLikeSecret('hunter2hunter2', 'DB_PASSWORD'));
+  assert.ok(looksLikeSecret('https://api.example.com/mcp?api_key=abcdef123456'));
+  assert.ok(!looksLikeSecret('Bearer ${GITHUB_TOKEN}', 'Authorization'));
+  assert.ok(!looksLikeSecret('${GITHUB_TOKEN}', 'GITHUB_TOKEN'));
+  assert.ok(!looksLikeSecret('info', 'LOG_LEVEL'));
+  assert.ok(!looksLikeSecret('@modelcontextprotocol/server-filesystem'));
+  assert.ok(!looksLikeSecret('https://api.githubcopilot.com/mcp/'));
+  assert.ok(!looksLikeSecret('/Users/dev/Desktop'));
+  const hits = findSecrets({ args: ['--api-key', 'abcd1234efgh5678'], env: { A: 'ok' } });
+  assert.deepEqual(hits.map((h) => h.path), [['args', 1]]);
+});
+
+test('import: literal secrets are swapped for ${VAR} references', () => {
+  const server = {
+    command: 'npx',
+    args: ['--token=abcd1234efgh5678ijkl'],
+    env: { GITHUB_PERSONAL_ACCESS_TOKEN: 'ghp_notarealtoken00000000000' },
+  };
+  const moved = extractSecrets('github', server, new Set());
+  assert.equal(server.env.GITHUB_PERSONAL_ACCESS_TOKEN, '${GITHUB_PERSONAL_ACCESS_TOKEN}');
+  assert.equal(server.args[0], '--token=${GITHUB_TOKEN}');
+  assert.equal(moved.length, 2);
+  const h = { url: 'https://x/mcp', headers: { Authorization: 'Bearer abcdefghijklmnop1234' } };
+  extractSecrets('linear', h, new Set());
+  assert.equal(h.headers.Authorization, 'Bearer ${LINEAR_TOKEN}');
+});
+
+test('toml: replaces one server, keeps comments and unrelated settings', () => {
+  const src = fixture('codex/config.toml');
+  const out = editToml(src, { figma: { url: 'https://mcp.figma.com/mcp', bearer_token_env_var: 'NEW_TOKEN' } }, []);
+  assert.match(out, /^# Codex settings$/m);
+  assert.match(out, /^# Docs MCP server$/m);
+  assert.match(out, /disabled_tools = \["screenshot"\] # applied after enabled_tools/);
+  assert.match(out, /\[profiles\.fast\]/);
+  const doc = parseToml(out);
+  assert.equal(doc.mcp_servers.figma.bearer_token_env_var, 'NEW_TOKEN');
+  assert.equal(doc.mcp_servers.figma.http_headers, undefined);
+  assert.equal(doc.model, 'gpt-5.5');
+  assert.deepEqual({ ...doc.mcp_servers.context7.env }, { MY_ENV_VAR: 'MY_ENV_VALUE' });
+  // position kept: figma still sits between context7 and chrome_devtools
+  assert.ok(out.indexOf('[mcp_servers.context7]') < out.indexOf('[mcp_servers.figma]'));
+  assert.ok(out.indexOf('[mcp_servers.figma]') < out.indexOf('[mcp_servers.chrome_devtools]'));
+});
+
+test('toml: removes a server and its sub-tables', () => {
+  const out = editToml(fixture('codex/config.toml'), {}, ['chrome_devtools']);
+  assert.doesNotMatch(out, /chrome_devtools/);
+  assert.match(out, /\[profiles\.fast\]/);
+});
+
+test('toml: refuses servers defined inline instead of as tables', () => {
+  const src = 'model = "x"\n\n[mcp_servers]\ndocs = { command = "npx" }\n';
+  assert.throws(() => editToml(src, { docs: { command: 'uvx' } }, []), /defined inline/);
+});
+
+test('toml: header lines inside multi-line strings are not tables', () => {
+  const src = 'notes = """\n[mcp_servers.fake]\n"""\n\n[mcp_servers.real]\ncommand = "a"\n';
+  const out = editToml(src, { real: { command: 'b' } }, []);
+  assert.equal(parseToml(out).notes, '[mcp_servers.fake]\n');
+  assert.equal(parseToml(out).mcp_servers.real.command, 'b');
+});
+
+test('json: edits keep comments and unrelated keys', () => {
+  const src = fixture('zed/settings.json');
+  const out = editJson(src, [[['context_servers', 'docs'], { url: 'https://d/mcp' }]], [['context_servers', 'local-mcp-server']]);
+  assert.match(out, /^\/\/ Zed settings$/m);
+  const doc = parseJson(out);
+  assert.equal(doc.ui_font_size, 16);
+  assert.equal(doc.theme.dark, 'One Dark');
+  assert.ok(doc.context_servers['mcp-server-github']);
+  assert.equal(doc.context_servers['local-mcp-server'], undefined);
+  assert.equal(doc.context_servers.docs.url, 'https://d/mcp');
+});
+
+test('json: invalid files are reported, not overwritten', () => {
+  assert.throws(() => parseJson('{ "a": ', 'x.json'), /invalid JSON/);
+});
+
+test('model: normalise and per-client overrides', () => {
+  assert.deepEqual(normalizeServer('a', { command: 'npx', args: ['x'] }), { type: 'stdio', enabled: true, command: 'npx', args: ['x'] });
+  assert.equal(normalizeServer('a', { url: 'https://x' }).type, 'http');
+  assert.throws(() => normalizeServer('a', { comand: 'typo' }), ConfigError);
+  const raw = {
+    command: 'npx',
+    args: ['-y', 'srv'],
+    env: { A: '1' },
+    clients: ['codex', 'cursor'],
+    overrides: { codex: { env: { B: '2' }, native: { startup_timeout_sec: 30 } } },
+  };
+  assert.equal(serverForClient('a', raw, 'gemini'), null);
+  const codex = serverForClient('a', raw, 'codex');
+  assert.deepEqual(codex.env, { A: '1', B: '2' });
+  assert.deepEqual(codex.native, { startup_timeout_sec: 30 });
+  assert.equal(serverForClient('a', { ...raw, overrides: { cursor: false } }, 'cursor'), null);
+  const remote = serverForClient('a', { command: 'npx', overrides: { zed: { url: 'https://x/mcp' } } }, 'zed');
+  assert.equal(remote.type, 'http');
+  assert.equal(remote.command, undefined);
+});
+
+test('diff: shows only changed lines with context', () => {
+  const a = 'a\nb\nc\nd\ne\nf\ng\nh\n';
+  const b = 'a\nb\nc\nd\nE\nf\ng\nh\n';
+  const d = unifiedDiff(a, b, { context: 1 });
+  assert.equal(d, '@@ -4,3 +4,3 @@\n d\n-e\n+E\n f');
+});

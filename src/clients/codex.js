@@ -66,8 +66,9 @@ export default {
       if (Object.keys(literal).length) out.http_headers = literal;
       if (Object.keys(fromEnv).length) out.env_http_headers = fromEnv;
     }
-    if (!s.enabled) out.enabled = false;
-    return compact({ ...out, ...s.native });
+    const res = compact({ ...out, ...s.native });
+    if (!s.enabled) res.enabled = false;
+    return res;
   },
 
   fromNative(n) {
@@ -94,6 +95,7 @@ export default {
       if (Object.keys(headers).length) c.headers = headers;
     }
     if (n.enabled === false) c.enabled = false;
+    if (n.enabled === true) native.enabled = true; // keep an explicit `enabled = true` as written
     return { ...c, native };
   },
 };

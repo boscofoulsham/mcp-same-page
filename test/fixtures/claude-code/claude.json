@@ -1,0 +1,32 @@
+{
+  "numStartups": 42,
+  "installMethod": "npm-global",
+  "autoUpdates": true,
+  "theme": "dark",
+  "tipsHistory": {
+    "new-user-warmup": 1,
+    "memory-command": 12
+  },
+  "projects": {
+    "/home/dev/code/webapp": {
+      "allowedTools": [],
+      "mcpServers": {
+        "stripe": {
+          "type": "http",
+          "url": "https://mcp.stripe.com"
+        }
+      },
+      "hasTrustDialogAccepted": true
+    }
+  },
+  "mcpServers": {
+    "context7": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@upstash/context7-mcp"],
+      "env": {}
+    }
+  },
+  "hasCompletedOnboarding": true,
+  "lastReleaseNotesSeen": "2.1.300"
+}

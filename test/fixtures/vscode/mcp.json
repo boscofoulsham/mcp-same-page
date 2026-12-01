@@ -1,0 +1,32 @@
+{
+  // Workspace MCP servers
+  "inputs": [
+    {
+      "type": "promptString",
+      "id": "api-token",
+      "description": "API token",
+      "password": true
+    }
+  ],
+  "servers": {
+    "playwright": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@playwright/mcp@latest"]
+    },
+    "context7": {
+      "type": "http",
+      "url": "https://mcp.context7.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${env:CONTEXT7_TOKEN}"
+      }
+    },
+    "internal": {
+      "type": "http",
+      "url": "https://internal.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${input:api-token}"
+      }
+    }
+  }
+}
