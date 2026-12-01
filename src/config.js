@@ -24,6 +24,7 @@ export function findConfig(opts, ctx) {
 export function loadConfig(file, ctx) {
   let text;
   try {
+    if (!fs.statSync(file).isFile()) throw new Error('not a regular file');
     text = fs.readFileSync(file, 'utf8');
   } catch {
     throw new ConfigError(`can't read ${file}`);

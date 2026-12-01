@@ -162,7 +162,7 @@ function cutProperty(t, key) {
  * entry onto several lines). Returns null if the object isn't laid out one
  * entry per line; the caller then falls back to jsonc-parser.
  */
-function appendProperty(t, key, value, fo) {
+function appendProperty(t, key, value, fo, inlineEmpty = false) {
   const tree = parseTree(t, [], { allowTrailingComma: true });
   const props = tree?.type === 'object' ? tree.children ?? [] : [];
   if (!tree || tree.type !== 'object') return null;
@@ -171,7 +171,8 @@ function appendProperty(t, key, value, fo) {
     // inside it, so with comments the entry goes just before the closing brace
     const close = tree.offset + tree.length - 1;
     const inner = t.slice(tree.offset + 1, close);
-    if (!/\/[/*]/.test(inner)) return null;
+    // a bare {} in a file written on one line: keep it on one line
+    if (!/\/[/*]/.test(inner)) return inlineEmpty && !inner.includes('\n') ? t.slice(0, close) + JSON.stringify(key) + ':' + JSON.stringify(value) + t.slice(close) : null;
     const ls = t.lastIndexOf('\n', close - 1) + 1;
     if (ls > tree.offset && /^[ \t]*$/.test(t.slice(ls, close))) {
       const unit = fo.insertSpaces ? ' '.repeat(fo.tabSize) : '\t';
@@ -215,7 +216,7 @@ const parsesClean = (t) => parseErrors(t).length === 0;
  * `indent` is the leading whitespace of the line the object starts on, so
  * the formatter indents exactly as it would in the whole file.
  */
-function editObjectText(objText, indent, removeKeys, setPairs, fo) {
+function editObjectText(objText, indent, removeKeys, setPairs, fo, docOneLine = false) {
   let t = indent + objText;
   const tree = parseTree(t, [], { allowTrailingComma: true });
   const counts = {};
@@ -252,7 +253,7 @@ function editObjectText(objText, indent, removeKeys, setPairs, fo) {
     const props = parseTree(body, [], { allowTrailingComma: true })?.children ?? [];
     const prop = props.findLast((c) => c.children?.[0]?.value === k);
     let edited = null;
-    if (!prop) edited = appendProperty(body, k, v, fo);
+    if (!prop) edited = appendProperty(body, k, v, fo, docOneLine);
     else if (oneLine && prop.children?.[1]) {
       const val = prop.children[1];
       edited = body.slice(0, val.offset) + JSON.stringify(v) + body.slice(val.offset + val.length);
@@ -291,6 +292,9 @@ export function editJson(text, sets, removes, initial = {}, file = 'config') {
     if (existing !== undefined && !isObj(existing)) {
       throw new Error(`${file}: "${parent.join('.')}" should be an object but isn't; fix it by hand before syncing. Nothing was written.`);
     }
+    // a file written on one line (minified) stays that way, even when its server list is
+    // an empty {}. A new or empty file ({}) is written out pretty.
+    const docOneLine = !out.trimEnd().includes('\n') && /[^{}\s]/.test(out.replace(/^\uFEFF/, ''));
     if (existing === undefined) out = applyEdits(out, modify(out, parent, {}, { formattingOptions: fo }));
     const tree = parseTree(out, [], { allowTrailingComma: true });
     const node = parent.length ? findNodeAtLocation(tree, parent) : tree;
@@ -301,7 +305,8 @@ export function editJson(text, sets, removes, initial = {}, file = 'config') {
       indent,
       removes.map((p) => p[p.length - 1]),
       sets.map(([p, v]) => [p[p.length - 1], v]),
-      fo
+      fo,
+      docOneLine
     );
     out = out.slice(0, node.offset) + edited + out.slice(node.offset + node.length);
     expectedParent = { ...(isObj(getPath(before, parent)) ? getPath(before, parent) : {}) };

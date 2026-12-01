@@ -101,7 +101,9 @@ function refUrl(value) {
   const v = value.trim();
   if (!REF_ONE.test(v)) return null;
   // a port that's a reference: :${PORT}/ -> :1/
-  let s = v.replace(new RegExp(`:(?:${REF_ONE.source})(?=[/?#]|$)`, 'g'), ':1').replace(REF_ANY, REF_PH).replace(new RegExp(`(?:${REF_PH})+`, 'g'), REF_PH);
+  // an IPv6 literal that is a reference: [${V6}] -> [::1]
+  let s = v.replace(/\[([^\]]*)\]/g, (m, inner) => (REF_ONE.test(inner) ? '[::1]' : m));
+  s = s.replace(new RegExp(`:(?:${REF_ONE.source})(?=[/?#]|$)`, 'g'), ':1').replace(REF_ANY, REF_PH).replace(new RegExp(`(?:${REF_PH})+`, 'g'), REF_PH);
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
     if (!new RegExp(`^${REF_PH}[/?#:@]`).test(s)) return null;
     s = 'https://' + s;
@@ -285,6 +287,13 @@ export function secretFragments(obj, depth = 0) {
       if (piece.length >= 8 && (looksLikeSecret(piece) || looksRandom(piece) || TOKEN_PATTERNS.some((re) => re.test(piece)))) out.add(piece);
     }
     if (h.key && looksLikeSecret(v, h.key) && !/\s/.test(v)) out.add(v);
+    // a multi-line value (a TOML ''' string, a PEM key): each line shows up on its own in a diff
+    if (h.key && /\n/.test(v)) {
+      for (const ln of v.split(/\r?\n/)) {
+        const tl = ln.trim();
+        if (tl.length >= 8 && !/\s/.test(tl)) out.add(tl);
+      }
+    }
     const lit = literalText(v).replace(REF_ANY, '').trim();
     for (const p of urlSecretValues(v)) out.add(p);
     if (h.key && SECRET_NAME.test(String(h.key))) for (const t of tokensNextToRefs(v)) out.add(t);
@@ -312,6 +321,8 @@ export function maskForms(v) {
   forms.add(esc1);
   forms.add(esc2);
   forms.add(encodeURIComponent(v));
+  // some serializers write / as \/
+  if (v.includes('/')) for (const f of [...forms]) forms.add(f.replace(/\//g, '\\/'));
   // TOML writes non-ASCII as is but escapes control characters like JSON; \u00XX vs \uXXXX is the same
   return [...forms].filter((f) => f.length >= 4);
 }
@@ -322,6 +333,10 @@ export function maskForms(v) {
  * prefixes, and Bearer tokens.
  */
 export function maskLine(line) {
+  // TOML multi-line strings written on one line: key = '''v''' / key = """v"""
+  line = line.replace(/("([^"\\]+)"\s*=\s*|'([^']+)'\s*=\s*|\b([A-Za-z0-9_.-]+)\s*=\s*)('''|""")(.*?)\5/g, (m, pre, jk, sk, tk, q, v) =>
+    looksLikeSecret(v, jk ?? sk ?? tk) ? `${pre}${q}***${q}` : m
+  );
   // "key": "v" (JSON), key = "v", "key" = "v" and 'key' = "v" (TOML basic strings)
   let out = line.replace(/("([^"\\]+)"\s*[:=]\s*|'([^']+)'\s*=\s*|\b([A-Za-z0-9_.-]+)\s*=\s*)"((?:[^"\\]|\\.)*)"/g, (m, pre, jk, sk, tk, v) =>
     looksLikeSecret(v, jk ?? sk ?? tk) ? `${pre}"***"` : m

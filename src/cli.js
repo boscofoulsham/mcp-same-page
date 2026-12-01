@@ -158,7 +158,8 @@ export async function main(argv, io = {}) {
       err(`mcp-same-page: ${e.message}\nRun npx mcp-same-page --help for usage.`);
       return 2;
     }
-    if (e instanceof ConfigError || e.code === undefined) {
+    // file-system trouble (a folder that can't be read, a full disk...) is reported in one line
+    if (e instanceof ConfigError || e.code === undefined || /^E[A-Z]+$/.test(e.code)) {
       err(`mcp-same-page: ${e.message}`);
       if (ctx.env.MCP_SAME_PAGE_DEBUG) err(e.stack);
       return 1;
@@ -423,7 +424,10 @@ function runRestore(opts, ctx, ui) {
     try {
       now = readOrNull(e.file);
     } catch (x) {
-      const why = x.code === 'EISDIR' ? 'is now a folder, not a file' : `can't be read (${x.code ?? x.message})`;
+      const why =
+        x.code === 'EISDIR' ? 'is now a folder, not a file'
+        : x.code === 'ENOTREG' ? 'is now a named pipe, socket or device, not a file'
+        : `can't be read (${x.code ?? x.message})`;
       return { ...e, ...rule, refused: why, changed: false, gone: false };
     }
     const changed = e.afterHash !== undefined && now !== null && hash(now) !== e.afterHash;

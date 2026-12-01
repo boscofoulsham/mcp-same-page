@@ -4,17 +4,12 @@ import fs from 'node:fs';
 import { CLIENTS, getClient } from './clients/index.js';
 import { serverForClient, sameServer, Skip, ConfigError } from './model.js';
 import { findSecrets, formatPath, secretFragments } from './secrets.js';
-import { isReadOnly, realTarget, symlinkRule } from './backup.js';
+import { isReadOnly, realTarget, symlinkRule, readOrNull } from './backup.js';
 import { parseJson, editJson, getPath } from './jsonfile.js';
 import { parseToml, editToml } from './tomlfile.js';
 
 export function readText(file) {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch (e) {
-    if (e.code === 'ENOENT') return null;
-    throw e;
-  }
+  return readOrNull(file); // null if missing; a folder, pipe or device is refused
 }
 
 export function readClientServers(client, file) {
@@ -117,8 +112,10 @@ export function buildPlan(cfg, opts, baseCtx) {
     }
     cp.exists = current.text !== null;
     cp.before = current.text ?? '';
-    // never echo secrets that are already sitting in the client file
+    // never echo secrets that are already sitting in the client file: in its servers,
+    // and anywhere else in it (diff context can show any line, in any TOML / JSON string form)
     for (const v of secretFragments(current.servers)) result.redact.add(v);
+    for (const v of secretFragments(current.doc)) result.redact.add(v);
     // (every diff line is also masked on output, so the rest of a big file is covered too)
 
     const sets = {};

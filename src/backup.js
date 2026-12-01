@@ -101,6 +101,7 @@ export function symlinkRule(file, scope, projectDir, home) {
     loc = realLocation(file);
   } catch (e) {
     if (e instanceof SymlinkLoopError) return { error: 'is a symlink loop; mcp-same-page won\'t follow it' };
+    if (e.code === 'EACCES' || e.code === 'EPERM') return { error: `can't be checked: a folder in its path can't be read (${e.code})` };
     throw e;
   }
   const base = scope === 'project' ? projectDir : home;
@@ -112,6 +113,7 @@ export function symlinkRule(file, scope, projectDir, home) {
       : path.join(realLocation(base).real, rel);
   } catch (e) {
     if (e instanceof SymlinkLoopError) return { error: 'sits under a symlink loop; mcp-same-page won\'t follow it' };
+    if (e.code === 'EACCES' || e.code === 'EPERM') return { error: `can't be checked: a folder in its path can't be read (${e.code})` };
     throw e;
   }
   const via = loc.real !== plain || loc.dangling ? loc.real : null;
@@ -131,13 +133,23 @@ export function isInside(p, root) {
   return p === root || p.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
 }
 
+export class NotAFileError extends Error {}
+
+/**
+ * Read a config file, or null if there is none. Anything that isn't a regular
+ * file is refused before it's opened: reading a named pipe would block forever.
+ */
 export function readOrNull(file) {
+  let st;
   try {
-    return fs.readFileSync(file, 'utf8');
+    st = fs.statSync(file);
   } catch (e) {
     if (e.code === 'ENOENT') return null;
     throw e;
   }
+  if (st.isDirectory()) throw Object.assign(new NotAFileError(`${file} is a folder, not a file`), { code: 'EISDIR' });
+  if (!st.isFile()) throw Object.assign(new NotAFileError(`${file} is not a regular file (a named pipe, socket or device), so mcp-same-page won't read it`), { code: 'ENOTREG' });
+  return fs.readFileSync(file, 'utf8');
 }
 
 export function isReadOnly(file) {

@@ -213,8 +213,9 @@ export function editToml(text, sets, removes, file = 'config.toml') {
     const tail = body.slice(last + 1);
     const first = !placed.has(owner);
     placed.add(owner);
+    // the comment block above a server's table stays, also when the server is removed (as in JSON)
+    if (first) out.push(...lines.slice(starts[i], h.line));
     if (first && has(sets, owner)) {
-      out.push(...lines.slice(starts[i], h.line)); // keep the comment above the server
       out.push(...renderServer(owner, sets[owner]).split('\n'));
       out.push(...inner);
     }
