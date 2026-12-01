@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { after } from 'node:test';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const FIXTURES = path.join(here, 'fixtures');
@@ -12,11 +13,40 @@ export function fixture(rel) {
   return fs.readFileSync(path.join(FIXTURES, rel), 'utf8');
 }
 
-/** A throwaway HOME plus a project folder inside it. */
+// every sandbox made by this test file, deleted when the file's tests finish
+// (left behind, a full run used to add ~200 folders, some with 10 MB files, to /tmp)
+const made = [];
+
+/** Delete every sandbox made so far. Safe to call more than once. */
+export function cleanupSandboxes() {
+  while (made.length) {
+    const dir = made.pop();
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+    } catch {
+      // a test may have left a folder read-only: make it writable and try again
+      try {
+        const fix = (d) => {
+          fs.chmodSync(d, 0o700);
+          for (const e of fs.readdirSync(d, { withFileTypes: true })) if (e.isDirectory()) fix(path.join(d, e.name));
+        };
+        fix(dir);
+        fs.rmSync(dir, { recursive: true, force: true });
+      } catch {
+        /* give up on this one */
+      }
+    }
+  }
+}
+after(cleanupSandboxes);
+process.on('exit', cleanupSandboxes); // also when a test file stops early
+
+/** A throwaway HOME plus a project folder inside it. Deleted after the test file finishes. */
 export function sandbox() {
   // realpath: on macOS the temp folder is behind a symlink (/var -> /private/var), and a
   // child process reports the real path as its cwd
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-sync-test-')));
+  made.push(root);
   const home = path.join(root, 'home');
   const project = path.join(root, 'project');
   fs.mkdirSync(home, { recursive: true });

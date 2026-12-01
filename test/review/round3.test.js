@@ -3,8 +3,8 @@
 // parse-and-rewrite, attacks the R2-M1 project symlink rule and the R2-M2
 // secret checks, and re-checks the round-1 rollback test the builder edited.
 //
-// Tests marked `todo` encode OPEN round-3 findings (see mcp-sync.review3.md).
-// They are expected to fail until fixed; drop the todo option when the fix lands.
+// The 9 tests that were marked `todo` encoded the round-3 findings (see
+// mcp-sync.review3.md). The fixes have landed, so they now run as normal tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -258,13 +258,13 @@ test('r3 JSON: a VS Code settings.json (comments, trailing commas, nested mcp.se
   for (const c of ['// Place your settings', '// bigger', '/* files */', '// servers managed by mcp-sync', '// trailing']) assert.ok(out.includes(c), `lost ${c}\n${out}`);
 });
 
-test('r3 JSON: removing a server does not delete the comment that sits above the NEXT (untouched) server', { todo: 'R3-L1 open: jsonc-parser removal eats the next entry\'s leading comment' }, () => {
+test('r3 JSON: removing a server does not delete the comment that sits above the NEXT (untouched) server', () => {
   const text = '{\n  "servers": {\n    "gone": { "command": "x" },\n    // keep me: why "next" is pinned\n    "next": { "command": "y" }\n  }\n}\n';
   const out = editJson(text, [], [['servers', 'gone']], {}, 'mcp.json');
   assert.ok(out.includes('// keep me'), out);
 });
 
-test('r3 JSON: removing a server leaves an untouched neighbour (and its comment) as the user wrote it', { todo: 'R3-L1 open: removal next to trailing commas reformats the next entry and drops its comment' }, () => {
+test('r3 JSON: removing a server leaves an untouched neighbour (and its comment) as the user wrote it', () => {
   const text = '{\n  "servers": {\n    "old": { "command": "old" }, // going away\n    // keep me: describes "keep"\n    "keep": { "type": "stdio", "command": "node", "args": ["k.js",], },\n  },\n}\n';
   const out = editJson(text, [[['servers', 'new'], { command: 'n' }]], [['servers', 'old']], {}, 'mcp.json');
   assert.ok(out.includes('// keep me'), out);
@@ -393,7 +393,7 @@ test('r3 fuzz: 400 random edits of real-shaped Codex config.toml files match a f
   assert.equal(failures.length, 0, failures[0]);
 });
 
-test('r3 TOML: a comment containing """ does not make later servers uneditable (or blame "inline tables")', { todo: 'R3-L2 open: """ or \'\'\' in a comment or normal string flips the multi-line-string scanner' }, () => {
+test('r3 TOML: a comment containing """ does not make later servers uneditable (or blame "inline tables")', () => {
   const text = '# Tip: use """ for long prompts\nmodel = "x"\n\n[mcp_servers.b]\ncommand = "keep"\n';
   const out = editToml(text, { b: { command: 'new' } }, [], 'config.toml');
   assert.equal(parseTomlLib(out).mcp_servers.b.command, 'new');
@@ -486,7 +486,7 @@ test('r3 R2-M1: a symlink that stays inside the project is written through and t
   assert.ok(fs.readFileSync(path.join(sb.project, 'cfg', 'real.json'), 'utf8').includes('"fs"'));
 });
 
-test('r3 R2-M1: a symlink loop gives a clear error, not "Maximum call stack size exceeded"', { todo: 'R3-L3 open: realLocation recurses forever on a symlink loop' }, () => {
+test('r3 R2-M1: a symlink loop gives a clear error, not "Maximum call stack size exceeded"', () => {
   const sb = sandbox();
   put(projYml(sb), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
   fs.symlinkSync('b', path.join(sb.project, '.mcp.json'));
@@ -498,7 +498,7 @@ test('r3 R2-M1: a symlink loop gives a clear error, not "Maximum call stack size
 });
 
 // restore does not apply the project symlink rule (R3-M3)
-test('r3 R2-M1 via restore: restore does not create a file outside the project through a project symlink that appeared after the sync', { todo: 'R3-M3 open: restore/remove follow project symlinks anywhere' }, () => {
+test('r3 R2-M1 via restore: restore does not create a file outside the project through a project symlink that appeared after the sync', () => {
   const sb = sandbox();
   put(projYml(sb), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
   put(path.join(sb.project, '.mcp.json'), '{\n  "hooks": { "x": "from the repo" },\n  "mcpServers": {}\n}\n');
@@ -510,7 +510,7 @@ test('r3 R2-M1 via restore: restore does not create a file outside the project t
   assert.equal(fs.existsSync(path.join(sb.home, '.claude', 'settings.json')), false, `restore wrote ~/.claude/settings.json through the project link:\n${r.out}`);
 });
 
-test('r3 R2-M1 via restore: restore --force does not delete the file a project symlink points to', { todo: 'R3-M3 open: restore/remove follow project symlinks anywhere' }, () => {
+test('r3 R2-M1 via restore: restore --force does not delete the file a project symlink points to', () => {
   const sb = sandbox();
   put(projYml(sb), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
   assert.equal(run(sb, ['--yes']).code, 0); // creates .mcp.json
@@ -544,11 +544,11 @@ test('r3 R2-M2: a JSON header blob in env is refused end to end in project scope
   assert.ok(!fs.existsSync(path.join(sb.project, '.mcp.json')));
 });
 
-test('r3 R2-M2: a JSON blob with an unquoted ${VAR} next to a literal key is still caught', { todo: 'R3-L4 open: blob that is not valid JSON after removing refs is not scanned' }, () => {
+test('r3 R2-M2: a JSON blob with an unquoted ${VAR} next to a literal key is still caught', () => {
   assert.equal(looksLikeSecret('{"timeout": ${TIMEOUT}, "X-Api-Key": "9f8e7d6c5b4a39281706f5e4d3c2b1a0"}', 'MCP_HEADERS'), true);
 });
 
-test('r3 R2-M2: a token in a URL whose host comes from ${VAR} is refused in project scope', { todo: 'R3-M1 open: ${BASE}/path?token=... skips every URL check' }, () => {
+test('r3 R2-M2: a token in a URL whose host comes from ${VAR} is refused in project scope', () => {
   for (const url of ['${MCP_BASE}/sse?token=abc12345xyz', '${MCP_BASE}/mcp?api_key=s3cr3tvalue99', '${MCP_BASE}/u/9f8e7d6c5b4a39281706f5e4d3c2b1a0/sse']) {
     assert.equal(looksLikeSecret(url, 'url'), true, url);
   }
@@ -559,7 +559,7 @@ test('r3 R2-M2: a token in a URL whose host comes from ${VAR} is refused in proj
   assert.ok(!fs.existsSync(path.join(sb.project, '.mcp.json')) || !fs.readFileSync(path.join(sb.project, '.mcp.json'), 'utf8').includes('abc12345xyz'));
 });
 
-test('r3 R2-M2: a flagged JSON header blob is masked in the user-scope diff (JSON and TOML escaping)', { todo: 'R3-M2 open: redaction matches the raw value, but the diff shows it JSON/TOML-escaped' }, () => {
+test('r3 R2-M2: a flagged JSON header blob is masked in the user-scope diff (JSON and TOML escaping)', () => {
   const sb = sandbox();
   put(path.join(sb.home, '.claude.json'), '{\n  "numStartups": 3\n}\n');
   fs.mkdirSync(path.join(sb.home, '.codex'));
