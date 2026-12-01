@@ -19,7 +19,7 @@ const TOKEN_PATTERNS = [
 
 // `key` on its own or as a suffix (?key=, MY_SERVICE_KEY) counts too
 const SECRET_NAME = /(token|secret|passw(or)?d|api[_-]?key|apikey|auth|credential|private[_-]?key|access[_-]?key|bearer|session|(^|[_-])key$)/i;
-const NOT_SECRET_NAME = /(url|uri|endpoint|host|path|dir|file|mode|type|region|scope|header|enabled|timeout)$/i;
+const NOT_SECRET_NAME = /(url|uri|endpoint|host|path|dir|file|mode|type|region|scope|header|enabled|timeout|_vars?)$/i;
 
 function entropy(s) {
   const counts = {};
@@ -54,6 +54,10 @@ function urlHasSecret(lit) {
   for (const [k, v] of u.searchParams) {
     if ((SECRET_NAME.test(k) && v.length >= 8) || looksRandom(v)) return true;
   }
+  // #access_token=... in the fragment
+  for (const [k, v] of new URLSearchParams(u.hash.replace(/^#/, ''))) {
+    if ((SECRET_NAME.test(k) && v.length >= 8) || looksRandom(v)) return true;
+  }
   // opaque tokens in the path, e.g. https://host/u/3f9a.../sse
   return u.pathname.split('/').some((seg) => looksRandom(decodeURIComponent(seg)));
 }
@@ -76,17 +80,34 @@ export function looksLikeSecret(value, key) {
     .trim();
   if (!lit) return false;
   if (TOKEN_PATTERNS.some((re) => re.test(lit))) return true;
-  // "Bearer abc..." with a literal token, anywhere in the string
-  if (/(?:^|[\s:=])(bearer|token|basic)\s+([^\s$]{12,})/i.test(lit)) return true;
+  // "Bearer abc..." with a literal token, anywhere in the string (also after a quote)
+  if (/(?:^|[\s:="'])(bearer|token|basic)\s+([^\s$"']{12,})/i.test(lit)) return true;
+  // a JSON-encoded blob, e.g. --headers '{"X-Api-Key": "..."}' or MCP_HEADERS={...}
+  if (/^[[{]/.test(lit)) {
+    try {
+      const parsed = JSON.parse(lit);
+      if (parsed && typeof parsed === 'object') return findSecrets(parsed).length > 0;
+    } catch {
+      /* not JSON */
+    }
+  }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(lit)) return urlHasSecret(lit);
   // "Name: value" header strings, e.g. mcp-remote's --header "X-Api-Key: abc..."
   const header = /^([A-Za-z][A-Za-z0-9_-]+)\s*:\s*(\S.*)$/.exec(lit);
   if (header && lit === value.trim()) return looksLikeSecret(header[2], header[1]);
   if (lit.startsWith('/') || lit.startsWith('./') || lit.startsWith('~')) return false;
+  // a relative file path like certs/server.key
+  if (/^[\w.-]+(\/[\w.-]+)+$/.test(lit) && /\.[A-Za-z0-9]{1,5}$/.test(lit)) return false;
   // whole value is literal and the name says secret
   const wholeLiteral = lit === value.trim();
   if (key && SECRET_NAME.test(key) && !NOT_SECRET_NAME.test(key) && wholeLiteral) {
     if (/^(true|false|\d+)$/i.test(lit)) return false;
+    // the name of an env var (Codex bearer_token_env_var = "GITHUB_TOKEN"), not its value
+    if (/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(lit)) return false;
+    // a bare *_KEY name is weaker evidence: PARTITION_KEY: tenant_id_v2 isn't a secret
+    if (/(^|[_-])key$/i.test(key) && !/(api|access|private|secret)[_-]?key$/i.test(key)) {
+      return lit.length >= 12 && !/^[a-z]+(_[a-z0-9]+)+$/i.test(lit) && /[0-9]/.test(lit) && /[A-Za-z]/.test(lit);
+    }
     return true;
   }
   return looksRandom(lit);
@@ -150,5 +171,19 @@ export function secretFragments(obj) {
     }
     if (h.key && looksLikeSecret(v, h.key) && !/\s/.test(v)) out.add(v);
   }
+  return out;
+}
+
+/**
+ * Mask secret-looking values in one line of output (a diff line), whatever
+ * file it came from: "key": "value" and key = "value" pairs, known token
+ * prefixes, and Bearer tokens.
+ */
+export function maskLine(line) {
+  let out = line.replace(/("([^"\\]+)"\s*[:=]\s*|\b([A-Za-z0-9_.-]+)\s*=\s*)"((?:[^"\\]|\\.)*)"/g, (m, pre, jk, tk, v) =>
+    looksLikeSecret(v, jk ?? tk) ? `${pre}"***"` : m
+  );
+  for (const re of TOKEN_PATTERNS) out = out.replace(new RegExp(re.source, 'g'), '***');
+  out = out.replace(/\b(bearer|token|basic)(\s+)([^\s$"'*]{12,})/gi, '$1$2***');
   return out;
 }
