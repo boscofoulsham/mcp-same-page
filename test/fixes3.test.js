@@ -1,4 +1,4 @@
-// Builder tests for the round-3 fixes (mcp-sync.review3.md), beyond the
+// Builder tests for the round-3 fixes (the round-3 review), beyond the
 // reviewer's own tests in test/review/round3.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ import { editToml, parseToml, multilineAfter } from '../src/tomlfile.js';
 import { realLocation, SymlinkLoopError } from '../src/backup.js';
 
 const projYml = (sb) => path.join(sb.project, 'mcp.yml');
-const userYml = (sb) => path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml');
+const userYml = (sb) => path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml');
 
 // --- R3-M1: tokens after a ${VAR} host --------------------------------------
 

@@ -7,7 +7,7 @@ import { getClient } from './clients/index.js';
 export const CONFIG_NAMES = ['mcp.yml', 'mcp.yaml'];
 
 export function userConfigPath(ctx) {
-  return path.join(ctx.home, '.config', 'mcp-sync', 'mcp.yml');
+  return path.join(ctx.home, '.config', 'mcp-same-page', 'mcp.yml');
 }
 
 /** Work out which mcp.yml to use. */

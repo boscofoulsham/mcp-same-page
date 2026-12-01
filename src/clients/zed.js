@@ -7,7 +7,7 @@
 //                        { name: { url, headers } }       remote
 //   - settings.json is JSON with comments; only context_servers.<name> is edited
 //   - Project .zed/settings.json exists, but the docs don't say context_servers
-//     is honoured there, so mcp-sync only writes the user file.
+//     is honoured there, so mcp-same-page only writes the user file.
 //   - No ${VAR} expansion is documented: references are resolved at write time.
 import path from 'node:path';
 import { renderValue, canonValue, pick, rest, exists, xdgConfig, appData, warnDropped } from './common.js';

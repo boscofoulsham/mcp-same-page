@@ -3,7 +3,7 @@
 //
 // Tests named "review: ..." encode the behaviour the tool promises (never corrupt or lose a
 // user's config, never write a secret into a project file). A failing test here is a finding;
-// see mcp-sync.review.md for the severity and suggested fix.
+// see the round-1 review for the severity and suggested fix.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -14,7 +14,7 @@ import { getClient } from '../../src/clients/index.js';
 import { parseJson, editJson } from '../../src/jsonfile.js';
 import { parseToml, editToml } from '../../src/tomlfile.js';
 
-const userYml = (sb) => path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml');
+const userYml = (sb) => path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml');
 const zedSettings = (sb) => path.join(sb.home, '.config', 'zed', 'settings.json');
 
 /** Run main() in-process, collecting output. */
@@ -36,7 +36,7 @@ const plain = (o) => JSON.parse(JSON.stringify(o));
 
 function assertValidJson(file) {
   const text = fs.readFileSync(file, 'utf8');
-  assert.doesNotThrow(() => parseJson(text, file), `${file} must still parse after mcp-sync wrote it:\n${text}`);
+  assert.doesNotThrow(() => parseJson(text, file), `${file} must still parse after mcp-same-page wrote it:\n${text}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -132,7 +132,7 @@ test('review: TOML comments and section banners after a managed [mcp_servers.x] 
   assert.ok(out.includes('# Profiles (hand-written)'), `section banner comment was deleted:\n${out}`);
 });
 
-test("review: TOML tables mcp-sync shouldn't touch stay byte-identical", () => {
+test("review: TOML tables mcp-same-page shouldn't touch stay byte-identical", () => {
   const sb = sandbox();
   const f = path.join(sb.home, '.codex', 'config.toml');
   const untouched =
@@ -210,7 +210,7 @@ test('review: a concurrent write to the client file between read and write is no
   const f = path.join(sb.project, '.mcp.json');
   put(f, '{\n  "mcpServers": {}\n}\n');
   put(path.join(sb.project, 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
-  // Simulate another process (e.g. Claude Code) writing the file just before mcp-sync renames over it.
+  // Simulate another process (e.g. Claude Code) writing the file just before mcp-same-page renames over it.
   const orig = fs.copyFileSync;
   fs.copyFileSync = (a, b, ...rest) => {
     orig(a, b, ...rest);
@@ -453,7 +453,7 @@ test('review: adding a server keeps every unrelated top-level setting in setting
 // 5. Failure part-way through a write
 // ---------------------------------------------------------------------------
 
-test('review: if writing the 2nd file fails, mcp-sync reports it cleanly and says how to undo the 1st', async () => {
+test('review: if writing the 2nd file fails, mcp-same-page reports it cleanly and says how to undo the 1st', async () => {
   const sb = sandbox();
   put(path.join(sb.project, 'mcp.yml'), 'clients: [claude-code, gemini]\nservers:\n  fs:\n    command: npx\n');
   const orig = fs.renameSync;
@@ -473,8 +473,8 @@ test('review: if writing the 2nd file fails, mcp-sync reports it cleanly and say
   }
   assert.equal(threw, null, `main() threw (the CLI prints a raw stack trace): ${threw?.message}`);
   assert.notEqual(r.code, 0);
-  assert.match(r.out, /restore/, 'should point at `mcp-sync restore` for the file already written');
-  // round 2 (R2-L2): the empty .gemini/ mcp-sync created is now removed too
+  assert.match(r.out, /restore/, 'should point at `mcp-same-page restore` for the file already written');
+  // round 2 (R2-L2): the empty .gemini/ mcp-same-page created is now removed too
   const gdir = path.join(sb.project, '.gemini');
   const leftovers = fs.existsSync(gdir) ? fs.readdirSync(gdir).filter((f) => f.endsWith('.tmp')) : [];
   assert.deepEqual(leftovers, [], 'temp file left next to the config');

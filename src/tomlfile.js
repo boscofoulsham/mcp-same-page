@@ -178,7 +178,7 @@ export function editToml(text, sets, removes, file = 'config.toml') {
     if (inDoc && !blockOwner.includes(name)) {
       throw new Error(
         `${file}: server "${name}" is defined inline or with dotted keys, not as a [mcp_servers.${name}] table. ` +
-          'Move it into its own table (or delete it) and run mcp-sync again. Nothing was written.'
+          'Move it into its own table (or delete it) and run mcp-same-page again. Nothing was written.'
       );
     }
   }

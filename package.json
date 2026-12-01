@@ -1,10 +1,10 @@
 {
-  "name": "mcp-sync",
+  "name": "mcp-same-page",
   "version": "0.1.0",
   "description": "Define MCP servers once in mcp.yml and write the right config for Claude Code, Codex, Gemini CLI, Cursor, VS Code, opencode, Zed and more.",
   "type": "module",
   "bin": {
-    "mcp-sync": "bin/mcp-sync.js"
+    "mcp-same-page": "bin/mcp-same-page.js"
   },
   "files": [
     "bin",
@@ -20,11 +20,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/boscofoulsham/mcp-sync.git"
+    "url": "git+https://github.com/boscofoulsham/mcp-same-page.git"
   },
-  "homepage": "https://github.com/boscofoulsham/mcp-sync#readme",
+  "homepage": "https://github.com/boscofoulsham/mcp-same-page#readme",
   "bugs": {
-    "url": "https://github.com/boscofoulsham/mcp-sync/issues"
+    "url": "https://github.com/boscofoulsham/mcp-same-page/issues"
   },
   "keywords": [
     "mcp",

@@ -6,7 +6,7 @@
 //     the claude-code writer manages, so this writer is user scope only
 //   - "mcpServers": { name: { type: "stdio", command, args, env, cwd, tools } }
 //                   { name: { type: "http" | "sse", url, headers, tools } }
-//   - tools: ["*"] makes every tool available; mcp-sync writes that unless you override it
+//   - tools: ["*"] makes every tool available; mcp-same-page writes that unless you override it
 //   - ${NAME} / ${NAME:-default} work in command, args, env and header values
 import path from 'node:path';
 import { renderValue, canonValue, pick, rest, exists } from './common.js';

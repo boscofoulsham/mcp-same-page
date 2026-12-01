@@ -89,7 +89,7 @@ function safeDecode(s) {
 const REF_ANY = /\$\{[^}]*\}|\{env:[^}]*\}/g;
 const REF_ONE = /\$\{[^}]*\}|\{env:[^}]*\}/;
 // stands in for a reference while a URL is parsed (a host name, user name or path piece)
-const REF_PH = 'mcpsyncref';
+const REF_PH = 'mcpsamepageref';
 
 /**
  * A URL that uses references, parsed with each reference swapped for a

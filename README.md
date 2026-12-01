@@ -1,6 +1,8 @@
-# mcp-sync
+# mcp-same-page
 
-Write your MCP servers once in `mcp.yml`, then run `npx mcp-sync` to put them in every agent client you use, each in that client's own format.
+Get every coding agent on the same page about your MCP servers.
+
+Write your MCP servers once in `mcp.yml`, then run `npx mcp-same-page` to put them in every agent client you use, each in that client's own format.
 
 ## Why
 
@@ -15,14 +17,14 @@ People keep running into this. There's an open proposal for a standard MCP confi
 Real output from a project that already had a Cursor config, on a machine with Claude Code, Codex and Gemini CLI installed:
 
 ```console
-$ npx mcp-sync import --from cursor
+$ npx mcp-same-page import --from cursor
 Imported 2 servers from .cursor/mcp.json into mcp.yml (project scope).
 
-Clients: cursor, claude-code, codex, gemini. Next: `npx mcp-sync` to preview the changes.
+Clients: cursor, claude-code, codex, gemini. Next: `npx mcp-same-page` to preview the changes.
 
 $ cat mcp.yml
-# MCP servers, defined once. Run `npx mcp-sync` to see the changes for each client,
-# then `npx mcp-sync --yes` to write them.
+# MCP servers, defined once. Run `npx mcp-same-page` to see the changes for each client,
+# then `npx mcp-same-page --yes` to write them.
 # Imported from .cursor/mcp.json
 # Reference secrets as ${ENV_VAR}; never paste tokens into this file.
 
@@ -37,7 +39,7 @@ servers:
     command: npx
     args: [ -y, "@playwright/mcp@latest" ]
 
-$ npx mcp-sync --only codex,gemini
+$ npx mcp-same-page --only codex,gemini
 mcp.yml · 2 servers · project scope
 
 create   codex   .codex/config.toml     +github +playwright
@@ -64,16 +66,16 @@ create   gemini  .gemini/settings.json  +github +playwright
 +      }
 +    },
 ...
-Dry run: nothing written. Run `npx mcp-sync --yes` to write 2 files.
+Dry run: nothing written. Run `npx mcp-same-page --yes` to write 2 files.
 
-$ npx mcp-sync --yes
+$ npx mcp-same-page --yes
 ...
 wrote .mcp.json
 wrote .codex/config.toml
 wrote .gemini/settings.json
-Backups in ~/.mcp-sync/backups/2026-12-01T13-18-56-290Z (undo with `npx mcp-sync restore --yes`).
+Backups in ~/.mcp-same-page/backups/2026-12-01T18-04-35-160Z (undo with `npx mcp-same-page restore --yes`).
 
-$ npx mcp-sync status
+$ npx mcp-same-page status
 mcp.yml · 2 servers · project scope
 
 ok       cursor       .cursor/mcp.json       in sync (2 servers)
@@ -92,9 +94,9 @@ Needs Node 18 or newer.
 
 ```sh
 cd your-project
-npx mcp-sync import --from claude-code   # or cursor, codex, gemini, vscode, ...
-npx mcp-sync                             # dry run: per-client diff, writes nothing
-npx mcp-sync --yes                       # write it
+npx mcp-same-page import --from claude-code   # or cursor, codex, gemini, vscode, ...
+npx mcp-same-page                             # dry run: per-client diff, writes nothing
+npx mcp-same-page --yes                       # write it
 ```
 
 No existing config? Create `mcp.yml` by hand:
@@ -110,27 +112,27 @@ servers:
     args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
 ```
 
-mcp-sync writes to the clients it finds installed on your machine. Add a `clients:` list (see below) to pick them yourself.
+mcp-same-page writes to the clients it finds installed on your machine. Add a `clients:` list (see below) to pick them yourself.
 
-For your user-level (global) configs instead of one project, add `--user`. That reads `~/.config/mcp-sync/mcp.yml` and writes files such as `~/.claude.json`, `~/.codex/config.toml` and Claude Desktop's config.
+For your user-level (global) configs instead of one project, add `--user`. That reads `~/.config/mcp-same-page/mcp.yml` and writes files such as `~/.claude.json`, `~/.codex/config.toml` and Claude Desktop's config.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `npx mcp-sync` | Dry run. Shows each client's status and a diff of every file it would change. |
-| `npx mcp-sync --yes` | Writes the changes. Every file is backed up first. |
-| `npx mcp-sync status` | One line per client. Exits 1 if anything is out of sync. For CI, list `clients:` in `mcp.yml`, since a CI runner has no clients installed to detect. |
-| `npx mcp-sync import --from <client>` | Builds `mcp.yml` from a client's existing config. Doesn't touch the source file. |
-| `npx mcp-sync clients` | Supported clients, their file paths, and which ones are installed. |
-| `npx mcp-sync restore [--yes]` | Puts back the files from the last write. A file that changed after mcp-sync wrote it (Claude Code rewrites `~/.claude.json` often) is skipped unless you add `--force`. |
+| `npx mcp-same-page` | Dry run. Shows each client's status and a diff of every file it would change. |
+| `npx mcp-same-page --yes` | Writes the changes. Every file is backed up first. |
+| `npx mcp-same-page status` | One line per client. Exits 1 if anything is out of sync. For CI, list `clients:` in `mcp.yml`, since a CI runner has no clients installed to detect. |
+| `npx mcp-same-page import --from <client>` | Builds `mcp.yml` from a client's existing config. Doesn't touch the source file. |
+| `npx mcp-same-page clients` | Supported clients, their file paths, and which ones are installed. |
+| `npx mcp-same-page restore [--yes]` | Puts back the files from the last write. A file that changed after mcp-same-page wrote it (Claude Code rewrites `~/.claude.json` often) is skipped unless you add `--force`. |
 
 Options: `--only codex,cursor`, `--user`, `--scope project|user`, `--config <file>`, `--prune` (also remove servers that aren't in `mcp.yml`), `--allow-secrets`, `--force` (write read-only files), `--no-color`.
 
 ## mcp.yml
 
 ```yaml
-scope: project            # or user. Default: project (user for ~/.config/mcp-sync/mcp.yml)
+scope: project            # or user. Default: project (user for ~/.config/mcp-same-page/mcp.yml)
 clients: [claude-code, codex, cursor, gemini]   # optional. Default: clients installed on this machine
 servers:
   docs:
@@ -151,7 +153,7 @@ servers:
     enabled: true                       # false: Codex/opencode get a disabled entry, others drop it
 ```
 
-An override can change any field for one client (`env`, `args`, `url`...). `native` holds client-only keys that mcp-sync doesn't model, like Gemini's `trust` or Codex's `tool_timeout_sec`. Import puts those there for you, so a round trip doesn't lose them.
+An override can change any field for one client (`env`, `args`, `url`...). `native` holds client-only keys that mcp-same-page doesn't model, like Gemini's `trust` or Codex's `tool_timeout_sec`. Import puts those there for you, so a round trip doesn't lose them.
 
 ## Supported clients
 
@@ -172,11 +174,11 @@ Each writer cites the official doc it follows in a comment at the top of its fil
 ## How it works
 
 1. Reads `mcp.yml` and works out the server list for each client (applying `clients:` and `overrides`).
-2. Converts each server to the client's shape, translating `${VAR}` into whatever that client understands. If a client can't express a reference, mcp-sync puts in the value from your environment, but only for user-level files.
+2. Converts each server to the client's shape, translating `${VAR}` into whatever that client understands. If a client can't express a reference, mcp-same-page puts in the value from your environment, but only for user-level files.
 3. Reads the client's current file and compares server by server.
 4. Edits only the server entries it manages. JSON and JSONC files are edited in place with [jsonc-parser](https://github.com/microsoft/node-jsonc-parser), so comments and other settings stay. For Codex's `config.toml` it swaps out just the `[mcp_servers.<name>]` tables and keeps the comments around them. Either way the result is re-parsed and compared with what was intended; if anything else changed, nothing is written.
 5. Servers in a client file that aren't in `mcp.yml` are left alone unless you pass `--prune`. If a managed entry has keys you added by hand, the dry run says they'll be dropped.
-6. Before writing, each file is copied to `~/.mcp-sync/backups/<timestamp>/`. The new text goes to a temp file next to the real one, and the file is re-read just before it's swapped in: if another program changed it in the meantime, nothing is written. Symlinked user files (dotfiles setups) are written through to their target and shown as `(via symlink -> ...)`. In project scope, a symlink that points outside the project, or at nothing, is refused, so a cloned repo can't make mcp-sync edit files elsewhere. `restore` applies the same rule, and also skips a file that now leads somewhere other than where mcp-sync wrote it (say a `git pull` swapped it for a link). A symlink loop, or a folder where the file was, is reported as such and left alone. File modes are kept, and read-only files are refused unless you pass `--force`.
+6. Before writing, each file is copied to `~/.mcp-same-page/backups/<timestamp>/`. The new text goes to a temp file next to the real one, and the file is re-read just before it's swapped in: if another program changed it in the meantime, nothing is written. Symlinked user files (dotfiles setups) are written through to their target and shown as `(via symlink -> ...)`. In project scope, a symlink that points outside the project, or at nothing, is refused, so a cloned repo can't make mcp-same-page edit files elsewhere. `restore` applies the same rule, and also skips a file that now leads somewhere other than where mcp-same-page wrote it (say a `git pull` swapped it for a link). A symlink loop, or a folder where the file was, is reported as such and left alone. File modes are kept, and read-only files are refused unless you pass `--force`.
 7. If any file fails to write, the ones already written are put back from the backup, so a run changes everything or nothing.
 
 ## Secrets
@@ -191,25 +193,25 @@ Each writer cites the official doc it follows in a comment at the top of its fil
 
 - **Windsurf isn't supported.** docs.windsurf.com now redirects to Devin Desktop docs (`.devin/mcp_config.json`), and the old `~/.codeium/windsurf/mcp_config.json` format isn't documented any more, so there's no confirmed format to write.
 - **Zed** gets user-level settings only. Its docs don't say `context_servers` works in `.zed/settings.json`. SSE isn't written for Zed because its docs only describe HTTP.
-- **VS Code** gets `.vscode/mcp.json` only. The user-level `mcp.json` lives in your active profile folder, which mcp-sync doesn't try to guess. VS Code's docs now call this format the "Local harness" format and point new setups at `.mcp.json` (written for `claude-code`) and `~/.copilot/mcp-config.json` (`copilot`).
-- **Claude Code** local scope (`projects["<path>"].mcpServers` in `~/.claude.json`) isn't managed, only project (`.mcp.json`) and user scope. If Claude Code is running it may rewrite `~/.claude.json` too; run mcp-sync when it's idle.
-- **Claude Desktop and Zed** have no documented `${VAR}` expansion, so mcp-sync writes the real value from your environment into their (user-level) config. GUI apps on macOS also don't see your shell's env vars, so `${VAR}` references in other clients may need the variable set where the app is launched.
+- **VS Code** gets `.vscode/mcp.json` only. The user-level `mcp.json` lives in your active profile folder, which mcp-same-page doesn't try to guess. VS Code's docs now call this format the "Local harness" format and point new setups at `.mcp.json` (written for `claude-code`) and `~/.copilot/mcp-config.json` (`copilot`).
+- **Claude Code** local scope (`projects["<path>"].mcpServers` in `~/.claude.json`) isn't managed, only project (`.mcp.json`) and user scope. If Claude Code is running it may rewrite `~/.claude.json` too; run mcp-same-page when it's idle.
+- **Claude Desktop and Zed** have no documented `${VAR}` expansion, so mcp-same-page writes the real value from your environment into their (user-level) config. GUI apps on macOS also don't see your shell's env vars, so `${VAR}` references in other clients may need the variable set where the app is launched.
 - **Codex** has no SSE transport and no interpolation. A reference that doesn't fit `env_vars`, `bearer_token_env_var` or `env_http_headers` (like `GH: ${GITHUB_TOKEN}`, renamed) is resolved in user scope and skipped in project scope. Project `.codex/config.toml` is only loaded for trusted projects. Servers defined inline (`[mcp_servers] x = {...}`) are refused rather than rewritten.
-- **opencode** gets the current `mcp.servers` shape. Older `mcp.<name>` entries are read and moved over when mcp-sync rewrites them.
+- **opencode** gets the current `mcp.servers` shape. Older `mcp.<name>` entries are read and moved over when mcp-same-page rewrites them.
 - **Cursor and VS Code** predefined variables like `${workspaceFolder}` are passed through to those two clients. Other clients see them as ordinary env vars.
-- Gemini's bare `$VAR` is rewritten as `${VAR}` (same meaning) the first time mcp-sync writes that server.
+- Gemini's bare `$VAR` is rewritten as `${VAR}` (same meaning) the first time mcp-same-page writes that server.
 - In a JSON server list written on a single line (minified), servers are added and changed on that line too. In the usual one-entry-per-line layout each new server gets its own lines. Either way nothing else moves.
 - Secret detection is a heuristic. It can miss things (a short token in a URL path, say), and it flags things that aren't secrets (a UUID in a URL path). Pass `--allow-secrets` if you're sure.
 - Removing a server from a JSON file takes out its lines and a comment at the end of its last line. Comments above it stay, even if they were about that server.
-- In a Codex table that mcp-sync rewrites, standalone comments are kept but moved below the new table, and comments at the end of a key line (`x = 1 # note`) are lost.
+- In a Codex table that mcp-same-page rewrites, standalone comments are kept but moved below the new table, and comments at the end of a key line (`x = 1 # note`) are lost.
 - `restore` undoes the most recent write, whichever project it was in. It lists the files first, so check the list before adding `--yes`.
 - The check for files changed by another program happens just before each file is swapped in. A write that lands in the few milliseconds after that check can still be lost.
-- Gemini's MCP page only mentions `${VAR}` expansion in `env`; its configuration reference says every string in `settings.json` is expanded. mcp-sync relies on the reference for `headers` and `url`.
+- Gemini's MCP page only mentions `${VAR}` expansion in `env`; its configuration reference says every string in `settings.json` is expanded. mcp-same-page relies on the reference for `headers` and `url`.
 - OAuth client settings and other auth blocks aren't modelled. Put them under `overrides.<client>.native`.
 
 ## Related
 
-[Ruler](https://github.com/intellectronica/ruler) syncs agent rules files and can also push MCP servers from `ruler.toml` into project-level agent configs. mcp-sync only does MCP config, and adds user-level files, importing from an existing client, per-client env var translation, secret checks and a CI-friendly `status`.
+[Ruler](https://github.com/intellectronica/ruler) syncs agent rules files and can also push MCP servers from `ruler.toml` into project-level agent configs. mcp-same-page only does MCP config, and adds user-level files, importing from an existing client, per-client env var translation, secret checks and a CI-friendly `status`.
 
 ## Licence
 

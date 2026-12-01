@@ -1,4 +1,4 @@
-// The canonical server shape used inside mcp-sync:
+// The canonical server shape used inside mcp-same-page:
 //
 //   { type: 'stdio' | 'http' | 'sse',
 //     command, args[], env{}, cwd,        // stdio

@@ -61,7 +61,7 @@ export function buildPlan(cfg, opts, baseCtx) {
     result.errors.push(
       `literal secret${result.secretIssues.length > 1 ? 's' : ''} in ${cfg.file}: ` +
         result.secretIssues.map((s) => s.where).join(', ') +
-        '. Project files are often committed, so mcp-sync will not write these. Use ${ENV_VAR} references instead (or pass --allow-secrets).'
+        '. Project files are often committed, so mcp-same-page will not write these. Use ${ENV_VAR} references instead (or pass --allow-secrets).'
     );
   }
 

@@ -173,8 +173,8 @@ export function importFrom(clientId, { scope, ctx, keepSecrets = false, projectD
 export function renderYaml({ scope, clients, servers }, sourceFile) {
   const doc = new YAML.Document({ scope, clients, servers });
   doc.commentBefore =
-    ' MCP servers, defined once. Run `npx mcp-sync` to see the changes for each client,\n' +
-    ' then `npx mcp-sync --yes` to write them.\n' +
+    ' MCP servers, defined once. Run `npx mcp-same-page` to see the changes for each client,\n' +
+    ' then `npx mcp-same-page --yes` to write them.\n' +
     (sourceFile ? ` Imported from ${sourceFile}\n` : '') +
     ' Reference secrets as ${ENV_VAR}; never paste tokens into this file.';
   const clientsNode = doc.get('clients', true);

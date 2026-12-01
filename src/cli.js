@@ -14,22 +14,22 @@ import { maskLine, maskForms } from './secrets.js';
 const require = createRequire(import.meta.url);
 const VERSION = require('../package.json').version;
 
-const HELP = `mcp-sync ${VERSION}
+const HELP = `mcp-same-page ${VERSION}
 Define MCP servers once in mcp.yml and write them to every agent client.
 
 Usage:
-  npx mcp-sync                      show what would change in each client (dry run)
-  npx mcp-sync --yes                write the changes (each file is backed up first)
-  npx mcp-sync status               which clients are out of sync (exit 1 if any)
-  npx mcp-sync import --from <id>   create mcp.yml from a client's existing config
-  npx mcp-sync clients              list supported clients and their config paths
-  npx mcp-sync restore [--yes]      put back the files from the last write
-                                    (files changed since are skipped unless --force)
+  npx mcp-same-page                      show what would change in each client (dry run)
+  npx mcp-same-page --yes                write the changes (each file is backed up first)
+  npx mcp-same-page status               which clients are out of sync (exit 1 if any)
+  npx mcp-same-page import --from <id>   create mcp.yml from a client's existing config
+  npx mcp-same-page clients              list supported clients and their config paths
+  npx mcp-same-page restore [--yes]      put back the files from the last write
+                                         (files changed since are skipped unless --force)
 
 Options:
   --only <ids>        comma-separated clients, e.g. --only codex,cursor
   --config <file>     use this mcp.yml (default: ./mcp.yml)
-  --user              use ~/.config/mcp-sync/mcp.yml and user-level client files
+  --user              use ~/.config/mcp-same-page/mcp.yml and user-level client files
   --scope <s>         project or user (overrides mcp.yml)
   --prune             also remove servers that are not in mcp.yml
   --allow-secrets     write literal secrets into project files anyway
@@ -117,7 +117,7 @@ export async function main(argv, io = {}) {
   try {
     opts = parseArgs(argv);
   } catch (e) {
-    err(`mcp-sync: ${e.message}\nRun npx mcp-sync --help for usage.`);
+    err(`mcp-same-page: ${e.message}\nRun npx mcp-same-page --help for usage.`);
     return 2;
   }
   const ctx = makeCtx(io);
@@ -155,12 +155,12 @@ export async function main(argv, io = {}) {
     }
   } catch (e) {
     if (e instanceof UsageError) {
-      err(`mcp-sync: ${e.message}\nRun npx mcp-sync --help for usage.`);
+      err(`mcp-same-page: ${e.message}\nRun npx mcp-same-page --help for usage.`);
       return 2;
     }
     if (e instanceof ConfigError || e.code === undefined) {
-      err(`mcp-sync: ${e.message}`);
-      if (ctx.env.MCP_SYNC_DEBUG) err(e.stack);
+      err(`mcp-same-page: ${e.message}`);
+      if (ctx.env.MCP_SAME_PAGE_DEBUG) err(e.stack);
       return 1;
     }
     throw e;
@@ -173,7 +173,7 @@ function loadOrExplain(opts, ctx) {
     const where = file ? display(file, ctx) : 'mcp.yml in this folder';
     throw new ConfigError(
       `no ${where}. Create one, or start from a client you already use:\n` +
-        `  npx mcp-sync import --from claude-code${opts.user ? ' --user' : ''}`
+        `  npx mcp-same-page import --from claude-code${opts.user ? ' --user' : ''}`
     );
   }
   return loadConfig(file, ctx);
@@ -195,7 +195,7 @@ function runSync(opts, ctx, ui, statusOnly) {
   }
   if (!plan.clients.length) {
     out('No clients selected. None were detected on this machine for this scope.');
-    out('Add a `clients:` list to mcp.yml or pass --only <ids>. See `npx mcp-sync clients`.');
+    out('Add a `clients:` list to mcp.yml or pass --only <ids>. See `npx mcp-same-page clients`.');
     return 1;
   }
 
@@ -246,7 +246,7 @@ function runSync(opts, ctx, ui, statusOnly) {
 
   if (statusOnly) {
     out('');
-    if (pending.length) out(`${pending.length} client${pending.length === 1 ? '' : 's'} out of sync. Run \`npx mcp-sync\` to see the diff.`);
+    if (pending.length) out(`${pending.length} client${pending.length === 1 ? '' : 's'} out of sync. Run \`npx mcp-same-page\` to see the diff.`);
     else if (!plan.errors.length) out('Everything is in sync.');
     return pending.length || plan.errors.length ? 1 : 0;
   }
@@ -287,7 +287,7 @@ function runSync(opts, ctx, ui, statusOnly) {
     return 0;
   }
   if (!opts.yes) {
-    out(`Dry run: nothing written. Run \`npx mcp-sync --yes\` to write ${pending.length} file${pending.length === 1 ? '' : 's'}.`);
+    out(`Dry run: nothing written. Run \`npx mcp-same-page --yes\` to write ${pending.length} file${pending.length === 1 ? '' : 's'}.`);
     return 0;
   }
   // All or nothing: if any file fails, the ones already written are put back.
@@ -317,7 +317,7 @@ function runSync(opts, ctx, ui, statusOnly) {
     }
     if (!backup) return 1;
     if (stuck.length) {
-      err(`Could not undo ${stuck.map((f) => display(f, ctx, cfg.projectDir)).join(', ')}. Run \`npx mcp-sync restore --yes\` to put the backups back.`);
+      err(`Could not undo ${stuck.map((f) => display(f, ctx, cfg.projectDir)).join(', ')}. Run \`npx mcp-same-page restore --yes\` to put the backups back.`);
     } else {
       try {
         markBackup(backup, 'rolled-back');
@@ -326,14 +326,14 @@ function runSync(opts, ctx, ui, statusOnly) {
       }
       err(
         written.length
-          ? `Rolled back: restored the ${written.length} file${written.length === 1 ? '' : 's'} already written from the backup. Nothing was changed. Run mcp-sync again.`
-          : 'Nothing was changed. Run mcp-sync again.'
+          ? `Rolled back: restored the ${written.length} file${written.length === 1 ? '' : 's'} already written from the backup. Nothing was changed. Run mcp-same-page again.`
+          : 'Nothing was changed. Run mcp-same-page again.'
       );
     }
     return 1;
   }
   for (const { p } of written) out(`${c('32', 'wrote')} ${display(p.file, ctx, cfg.projectDir)}`);
-  out(`Backups in ${display(backup.dir, ctx)} (undo with \`npx mcp-sync restore --yes\`).`);
+  out(`Backups in ${display(backup.dir, ctx)} (undo with \`npx mcp-same-page restore --yes\`).`);
   return 0;
 }
 
@@ -356,7 +356,7 @@ function runImport(opts, ctx, ui) {
     if (!scope && userFile && fs.existsSync(userFile)) {
       throw new ConfigError(
         `${e.message.replace(ctx.cwd + path.sep, '')}. Your user-level ${client.name} servers are in ${display(userFile, ctx)}; ` +
-          `import those with:\n  npx mcp-sync import --from ${from} --user`
+          `import those with:\n  npx mcp-same-page import --from ${from} --user`
       );
     }
     throw new ConfigError(e.message);
@@ -365,7 +365,7 @@ function runImport(opts, ctx, ui) {
   const text = renderYaml({ scope: yamlScope, clients: res.clients, servers: res.servers }, display(res.file, ctx, projectDir));
 
   if (fs.existsSync(target) && !opts.force) {
-    err(`mcp-sync: ${display(target, ctx, ctx.cwd)} already exists. Pass --force to replace it (it will be backed up).`);
+    err(`mcp-same-page: ${display(target, ctx, ctx.cwd)} already exists. Pass --force to replace it (it will be backed up).`);
     return 1;
   }
   if (fs.existsSync(target)) {
@@ -380,12 +380,12 @@ function runImport(opts, ctx, ui) {
   if (res.moved.length) {
     out('');
     out(`Moved ${res.moved.length} secret${res.moved.length === 1 ? '' : 's'} out of mcp.yml. The values are still in ${display(res.file, ctx, projectDir)};`);
-    out('export these in your shell profile so clients (and mcp-sync) can read them:');
+    out('export these in your shell profile so clients (and mcp-same-page) can read them:');
     for (const m of res.moved) out(`  ${m.variable}   (${m.server}: ${m.where})`);
   }
   out('');
   const next = opts.out ? ` --config ${display(target, ctx, ctx.cwd)}` : yamlScope === 'user' ? ' --user' : '';
-  out(`Clients: ${res.clients.join(', ')}. Next: \`npx mcp-sync${next}\` to preview the changes.`);
+  out(`Clients: ${res.clients.join(', ')}. Next: \`npx mcp-same-page${next}\` to preview the changes.`);
   return 0;
 }
 
@@ -413,7 +413,7 @@ function runRestore(opts, ctx, ui) {
     return 1;
   }
   out(`Latest backup: ${display(last.dir, ctx)}`);
-  // a file that changed after mcp-sync wrote it (Claude Code rewrites ~/.claude.json
+  // a file that changed after mcp-same-page wrote it (Claude Code rewrites ~/.claude.json
   // all the time) would lose those changes, so it's skipped unless --force
   const plan = last.entries.map((e) => {
     // the symlink rule first: a loop can't even be read
@@ -431,14 +431,14 @@ function runRestore(opts, ctx, ui) {
   });
   for (const e of plan) {
     const what = e.refused ? 'skip   ' : e.existed ? 'restore' : 'remove ';
-    let note = e.existed ? '' : '  (mcp-sync created it)';
-    if (e.changed) note = opts.force ? '  (changed since mcp-sync wrote it; --force: overwriting)' : '  (changed since mcp-sync wrote it; skipped, --force to overwrite)';
+    let note = e.existed ? '' : '  (mcp-same-page created it)';
+    if (e.changed) note = opts.force ? '  (changed since mcp-same-page wrote it; --force: overwriting)' : '  (changed since mcp-same-page wrote it; skipped, --force to overwrite)';
     if (e.via) note += `  (via symlink -> ${showReal(e.via, ctx)})`;
     if (e.refused) note = `  (refused: it ${e.refused})`;
     out(`  ${what} ${display(e.file, ctx, ctx.cwd)}${note}`);
   }
   if (!opts.yes) {
-    out('Dry run: nothing changed. Run `npx mcp-sync restore --yes` to put these back.');
+    out('Dry run: nothing changed. Run `npx mcp-same-page restore --yes` to put these back.');
     return 0;
   }
   let skipped = 0;
@@ -462,7 +462,7 @@ function runRestore(opts, ctx, ui) {
       const left = plan.filter((p) => !done.includes(p.file) && !p.refused && !(p.changed && !opts.force));
       err(
         `Restore stopped part-way. ${done.length ? `Put back: ${done.map((f) => display(f, ctx, ctx.cwd)).join(', ')}. ` : ''}` +
-          `Not yet: ${left.map((p) => display(p.file, ctx, ctx.cwd)).join(', ')}. The backup copies are still in ${display(last.dir, ctx)}; fix the problem and run \`npx mcp-sync restore --yes\` again.`
+          `Not yet: ${left.map((p) => display(p.file, ctx, ctx.cwd)).join(', ')}. The backup copies are still in ${display(last.dir, ctx)}; fix the problem and run \`npx mcp-same-page restore --yes\` again.`
       );
       return 1;
     }
@@ -470,13 +470,13 @@ function runRestore(opts, ctx, ui) {
   markBackup(last, 'restored');
   if (refused) {
     err(
-      `Restored, except ${refused} file${refused === 1 ? '' : 's'} that mcp-sync won't touch any more (see above). ` +
+      `Restored, except ${refused} file${refused === 1 ? '' : 's'} that mcp-same-page won't touch any more (see above). ` +
         `The backup copies are in ${display(last.dir + '-restored', ctx)}.`
     );
     return 1;
   }
   if (skipped) {
-    err(`Restored, except ${skipped} file${skipped === 1 ? '' : 's'} changed since mcp-sync wrote ${skipped === 1 ? 'it' : 'them'}. The backup copies are in ${display(last.dir + '-restored', ctx)}.`);
+    err(`Restored, except ${skipped} file${skipped === 1 ? '' : 's'} changed since mcp-same-page wrote ${skipped === 1 ? 'it' : 'them'}. The backup copies are in ${display(last.dir + '-restored', ctx)}.`);
     return 1;
   }
   out('Restored.');
@@ -485,9 +485,9 @@ function runRestore(opts, ctx, ui) {
 
 /**
  * The sync symlink rule, applied again at restore time: the file may have been
- * swapped for a symlink since mcp-sync wrote it (a git pull can do that). A
+ * swapped for a symlink since mcp-same-page wrote it (a git pull can do that). A
  * project file that now leads outside the project or to nothing is refused, and
- * so is any file that now leads somewhere other than where mcp-sync wrote, so
+ * so is any file that now leads somewhere other than where mcp-same-page wrote, so
  * restore never writes, or deletes, the target of a link it didn't write through.
  */
 function restoreRule(e, ctx) {
@@ -495,10 +495,10 @@ function restoreRule(e, ctx) {
   const rule = symlinkRule(e.file, scope, e.projectDir ?? path.dirname(e.file), ctx.home);
   if (rule.error) return { refused: rule.error, via: rule.via };
   if (e.real && rule.real !== e.real) {
-    return { refused: `now leads to ${showReal(rule.real, ctx)}, not to ${showReal(e.real, ctx)} where mcp-sync wrote it`, via: rule.via };
+    return { refused: `now leads to ${showReal(rule.real, ctx)}, not to ${showReal(e.real, ctx)} where mcp-same-page wrote it`, via: rule.via };
   }
   // no record of where it was written (an older backup): at least never remove through a link
-  if (!e.real && !e.existed && rule.via) return { refused: 'is now a symlink, and mcp-sync only removes files it created', via: rule.via };
+  if (!e.real && !e.existed && rule.via) return { refused: 'is now a symlink, and mcp-same-page only removes files it created', via: rule.via };
   return { via: rule.via };
 }
 

@@ -7,7 +7,7 @@ import { after } from 'node:test';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const FIXTURES = path.join(here, 'fixtures');
-export const BIN = path.join(here, '..', 'bin', 'mcp-sync.js');
+export const BIN = path.join(here, '..', 'bin', 'mcp-same-page.js');
 
 export function fixture(rel) {
   return fs.readFileSync(path.join(FIXTURES, rel), 'utf8');
@@ -45,7 +45,7 @@ process.on('exit', cleanupSandboxes); // also when a test file stops early
 export function sandbox() {
   // realpath: on macOS the temp folder is behind a symlink (/var -> /private/var), and a
   // child process reports the real path as its cwd
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-sync-test-')));
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-same-page-test-')));
   made.push(root);
   const home = path.join(root, 'home');
   const project = path.join(root, 'project');

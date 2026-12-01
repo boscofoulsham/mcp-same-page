@@ -6,7 +6,7 @@
 //   - "mcpServers": { name: { command, args, env } }  (local stdio servers only;
 //     remote servers are added in the app as connectors, not in this file)
 //   - No ${VAR} expansion is documented, so references are resolved from your
-//     environment when mcp-sync writes the file (user scope only).
+//     environment when mcp-same-page writes the file (user scope only).
 import path from 'node:path';
 import { renderValue, canonValue, pick, rest, exists, appData, warnDropped } from './common.js';
 import { compact, Skip } from '../model.js';

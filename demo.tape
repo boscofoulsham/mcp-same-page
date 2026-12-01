@@ -15,13 +15,13 @@ Type `printf '{"mcpServers":{"github":{"url":"https://api.githubcopilot.com/mcp/
 Type "clear" Enter
 Show
 
-Type "npx mcp-sync import --from cursor" Sleep 400ms Enter
+Type "npx mcp-same-page import --from cursor" Sleep 400ms Enter
 Sleep 2s
 Type "cat mcp.yml" Sleep 400ms Enter
 Sleep 3s
-Type "npx mcp-sync --only codex,gemini" Sleep 400ms Enter
+Type "npx mcp-same-page --only codex,gemini" Sleep 400ms Enter
 Sleep 5s
-Type "npx mcp-sync --yes" Sleep 400ms Enter
+Type "npx mcp-same-page --yes" Sleep 400ms Enter
 Sleep 3s
-Type "npx mcp-sync status" Sleep 400ms Enter
+Type "npx mcp-same-page status" Sleep 400ms Enter
 Sleep 4s

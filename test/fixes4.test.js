@@ -1,4 +1,4 @@
-// Builder tests for the round-4 fixes (mcp-sync.review4.md), beyond the
+// Builder tests for the round-4 fixes (the round-4 review), beyond the
 // reviewer's own tests in test/review/round4.test.js.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';

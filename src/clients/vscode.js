@@ -5,7 +5,7 @@
 //   - stdio: { type: "stdio", command, args, env, cwd, envFile }
 //   - remote: { type: "http" | "sse", url, headers }
 //   - variables: ${env:NAME}, ${input:id}, ${workspaceFolder}
-//   - The user-profile mcp.json lives in the active profile folder, so mcp-sync
+//   - The user-profile mcp.json lives in the active profile folder, so mcp-same-page
 //     only writes the workspace file. VS Code's docs mark this format as the
 //     "Local harness" format and point new setups at .mcp.json (see the
 //     claude-code writer) and ~/.copilot/mcp-config.json (see copilot.js).

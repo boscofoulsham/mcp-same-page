@@ -1,11 +1,11 @@
-// Every file mcp-sync changes is copied to ~/.mcp-sync/backups/<timestamp>/
-// first, with a manifest so `mcp-sync restore` can put things back.
+// Every file mcp-same-page changes is copied to ~/.mcp-same-page/backups/<timestamp>/
+// first, with a manifest so `mcp-same-page restore` can put things back.
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 
 export function backupRoot(ctx) {
-  return path.join(ctx.home, '.mcp-sync', 'backups');
+  return path.join(ctx.home, '.mcp-same-page', 'backups');
 }
 
 export function hash(text) {
@@ -72,7 +72,7 @@ function walk(p, state) {
     }
     if (st?.isSymbolicLink()) {
       if (++state.links > MAX_LINKS) {
-        throw new SymlinkLoopError(`${state.file} is a symlink loop (or a chain of more than ${MAX_LINKS} links), so mcp-sync can't tell where it leads`);
+        throw new SymlinkLoopError(`${state.file} is a symlink loop (or a chain of more than ${MAX_LINKS} links), so mcp-same-page can't tell where it leads`);
       }
       const target = fs.readlinkSync(next);
       // not path.resolve: that would apply ".." before the link in front of it is followed
@@ -92,7 +92,7 @@ function walk(p, state) {
  * The symlink rule for one config file. via: where it really leads, when that
  * isn't the plain path. error: why a write there is refused. In project scope
  * a file that leads outside the project, or to nothing, is refused, so a cloned
- * repo can't make mcp-sync write elsewhere. User files may point anywhere
+ * repo can't make mcp-same-page write elsewhere. User files may point anywhere
  * (dotfiles setups). A symlink loop is refused in either scope.
  */
 export function symlinkRule(file, scope, projectDir, home) {
@@ -100,7 +100,7 @@ export function symlinkRule(file, scope, projectDir, home) {
   try {
     loc = realLocation(file);
   } catch (e) {
-    if (e instanceof SymlinkLoopError) return { error: 'is a symlink loop; mcp-sync won\'t follow it' };
+    if (e instanceof SymlinkLoopError) return { error: 'is a symlink loop; mcp-same-page won\'t follow it' };
     throw e;
   }
   const base = scope === 'project' ? projectDir : home;
@@ -111,17 +111,17 @@ export function symlinkRule(file, scope, projectDir, home) {
       ? path.join(realLocation(path.dirname(file)).real, path.basename(file))
       : path.join(realLocation(base).real, rel);
   } catch (e) {
-    if (e instanceof SymlinkLoopError) return { error: 'sits under a symlink loop; mcp-sync won\'t follow it' };
+    if (e instanceof SymlinkLoopError) return { error: 'sits under a symlink loop; mcp-same-page won\'t follow it' };
     throw e;
   }
   const via = loc.real !== plain || loc.dangling ? loc.real : null;
   if (scope === 'project' && via) {
     const root = realLocation(projectDir).real;
     if (!isInside(loc.real, root)) {
-      return { via, real: loc.real, error: `is a symlink to ${loc.real}, outside the project; mcp-sync won't write through it in project scope` };
+      return { via, real: loc.real, error: `is a symlink to ${loc.real}, outside the project; mcp-same-page won't write through it in project scope` };
     }
     if (loc.dangling) {
-      return { via, real: loc.real, error: `is a broken symlink (it points to ${loc.real}, which doesn't exist); mcp-sync won't create a file through it` };
+      return { via, real: loc.real, error: `is a broken symlink (it points to ${loc.real}, which doesn't exist); mcp-same-page won't create a file through it` };
     }
   }
   return { via, real: loc.real };
@@ -196,12 +196,12 @@ export function writeFileAtomic(file, text, { expected, mode: newMode } = {}) {
   } catch {
     mode = newMode;
   }
-  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.mcp-sync-${process.pid}.tmp`);
+  const tmp = path.join(path.dirname(target), `.${path.basename(target)}.mcp-same-page-${process.pid}.tmp`);
   try {
     fs.writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
     if (mode !== undefined) fs.chmodSync(tmp, mode);
     if (expected !== undefined && readOrNull(target) !== expected) {
-      throw new ChangedError(`${file} changed while mcp-sync was running (another program wrote to it)`);
+      throw new ChangedError(`${file} changed while mcp-same-page was running (another program wrote to it)`);
     }
     fs.renameSync(tmp, target);
   } catch (e) {
@@ -216,7 +216,7 @@ export function writeFileAtomic(file, text, { expected, mode: newMode } = {}) {
   return createdDir;
 }
 
-/** Remove a file mcp-sync created, plus any now-empty folders it created for it. */
+/** Remove a file mcp-same-page created, plus any now-empty folders it created for it. */
 export function removeCreated(file, createdDir) {
   const target = realTarget(file);
   if (fs.existsSync(target)) fs.unlinkSync(target);

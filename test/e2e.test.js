@@ -60,7 +60,7 @@ for (const c of IMPORTS) {
     const flags = c.scope === 'user' ? ['--user'] : [];
     const imp = run(sb, ['import', '--from', c.id, ...flags], c.env);
     assert.equal(imp.code, 0, imp.out);
-    const yml = c.scope === 'user' ? path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml') : path.join(sb.project, 'mcp.yml');
+    const yml = c.scope === 'user' ? path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml') : path.join(sb.project, 'mcp.yml');
     assert.ok(fs.existsSync(yml), 'mcp.yml written');
     assert.equal(fs.readFileSync(target, 'utf8'), before, 'import must not touch the source file');
 
@@ -80,7 +80,7 @@ test('e2e: import moves literal secrets out of mcp.yml', () => {
   put(userPath(sb, 'claude-desktop'), fixture('claude-desktop/claude_desktop_config.json'));
   const r = run(sb, ['import', '--from', 'claude-desktop', '--user']);
   assert.equal(r.code, 0, r.out);
-  const yml = fs.readFileSync(path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'), 'utf8');
+  const yml = fs.readFileSync(path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml'), 'utf8');
   assert.doesNotMatch(yml, /ghp_/);
   assert.match(yml, /GITHUB_PERSONAL_ACCESS_TOKEN: \$\{GITHUB_PERSONAL_ACCESS_TOKEN\}/);
   assert.match(r.out, /Moved 1 secret/);
@@ -106,7 +106,7 @@ test('e2e: import without --user points at the user file when the project has no
   const r = run(sb, ['import', '--from', 'claude-code']);
   assert.equal(r.code, 1);
   assert.match(r.stderr, /\.mcp\.json does not exist/);
-  assert.match(r.stderr, /npx mcp-sync import --from claude-code --user/);
+  assert.match(r.stderr, /npx mcp-same-page import --from claude-code --user/);
   assert.ok(!fs.existsSync(path.join(sb.project, 'mcp.yml')));
 });
 
@@ -192,7 +192,7 @@ test('e2e: every changed file is backed up, and restore puts it back', () => {
   const sb = projectWithClients();
   const before = snapshot(sb.project);
   assert.equal(run(sb, ['--yes']).code, 0);
-  const root = path.join(sb.home, '.mcp-sync', 'backups');
+  const root = path.join(sb.home, '.mcp-same-page', 'backups');
   const [dir] = fs.readdirSync(root);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, dir, 'manifest.json'), 'utf8'));
   const gemEntry = manifest.find((e) => e.file === projectPath(sb, 'gemini'));
@@ -258,7 +258,7 @@ test('e2e: literal secrets block writes to project files', () => {
 test('e2e: user scope warns about literal secrets but writes', () => {
   const sb = sandbox();
   put(
-    path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'),
+    path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml'),
     'clients: [cursor]\nservers:\n  linear:\n    url: https://mcp.linear.app/mcp\n    headers:\n      Authorization: Bearer lin_api_notarealtoken0000000000\n'
   );
   const r = run(sb, ['--user', '--yes']);
@@ -270,7 +270,7 @@ test('e2e: user scope warns about literal secrets but writes', () => {
 test('e2e: clients without ${VAR} support get the value from your environment (user scope)', () => {
   const sb = sandbox();
   put(
-    path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'),
+    path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml'),
     'clients: [claude-desktop, zed, claude-code]\nservers:\n  github:\n    command: npx\n    args: [-y, "@modelcontextprotocol/server-github"]\n    env:\n      GITHUB_PERSONAL_ACCESS_TOKEN: ${GITHUB_TOKEN}\n  remote:\n    url: https://mcp.example.com/mcp\n'
   );
   const missing = run(sb, ['--user']);
@@ -293,7 +293,7 @@ test('e2e: clients without ${VAR} support get the value from your environment (u
 test('e2e: Claude Code user scope edits ~/.claude.json without touching other state', () => {
   const sb = sandbox();
   put(path.join(sb.home, '.claude.json'), fixture('claude-code/claude.json'));
-  put(path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'), 'clients: [claude-code]\nservers:\n  sentry:\n    url: https://mcp.sentry.dev/mcp\n');
+  put(path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml'), 'clients: [claude-code]\nservers:\n  sentry:\n    url: https://mcp.sentry.dev/mcp\n');
   assert.equal(run(sb, ['--user', '--yes']).code, 0);
   const doc = JSON.parse(fs.readFileSync(path.join(sb.home, '.claude.json'), 'utf8'));
   assert.equal(doc.numStartups, 42);
@@ -331,7 +331,7 @@ test('e2e: restore writes through a symlink instead of replacing it', () => {
   const real = path.join(sb.home, 'dotfiles', 'claude.json');
   put(real, '{\n  "mcpServers": {}\n}\n');
   fs.symlinkSync(real, path.join(sb.home, '.claude.json'));
-  put(path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
+  put(path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
   assert.equal(run(sb, ['--user', '--yes']).code, 0);
   assert.equal(run(sb, ['restore', '--yes']).code, 0);
   assert.ok(fs.lstatSync(path.join(sb.home, '.claude.json')).isSymbolicLink());
@@ -346,9 +346,9 @@ test('e2e: restore skips files changed since the write unless --force', () => {
   fs.appendFileSync(gem, '\n');
   const r = run(sb, ['restore', '--yes']);
   assert.equal(r.code, 1);
-  assert.match(r.out, /changed since mcp-sync wrote it; skipped/);
+  assert.match(r.out, /changed since mcp-same-page wrote it; skipped/);
   assert.notEqual(fs.readFileSync(gem, 'utf8'), original);
-  assert.ok(!fs.existsSync(path.join(sb.project, '.cursor')), 'folders mcp-sync created are removed again');
+  assert.ok(!fs.existsSync(path.join(sb.project, '.cursor')), 'folders mcp-same-page created are removed again');
 });
 
 test('e2e: restore --force puts back a file that changed since', () => {
@@ -403,7 +403,7 @@ test('e2e: project files under a symlinked folder that leaves the project are re
   put(path.join(sb.project, 'mcp.yml'), 'clients: [gemini, claude-code]\nservers:\n  fs:\n    command: npx\n');
   const r = run(sb, ['--yes']);
   assert.equal(r.code, 1);
-  assert.match(r.out, /outside the project; mcp-sync won't write through it/);
+  assert.match(r.out, /outside the project; mcp-same-page won't write through it/);
   assert.deepEqual(fs.readdirSync(outside), []);
   assert.ok(!fs.existsSync(path.join(sb.project, '.mcp.json')), 'nothing else written either');
 });
@@ -425,7 +425,7 @@ test('e2e: user scope keeps writing through symlinks that leave the folder (dotf
   put(real, '{}\n');
   fs.mkdirSync(path.join(sb.home, '.gemini'));
   fs.symlinkSync(real, path.join(sb.home, '.gemini', 'settings.json'));
-  put(path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'), 'clients: [gemini]\nservers:\n  fs:\n    command: npx\n');
+  put(path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml'), 'clients: [gemini]\nservers:\n  fs:\n    command: npx\n');
   const r = run(sb, ['--user', '--yes']);
   assert.equal(r.code, 0, r.out);
   assert.match(fs.readFileSync(real, 'utf8'), /"fs"/);

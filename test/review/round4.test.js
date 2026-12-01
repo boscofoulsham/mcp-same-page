@@ -6,7 +6,7 @@
 // minified files).
 //
 // The 10 tests that were marked `todo` encoded the round-4 findings (see
-// mcp-sync.review4.md). The fixes have landed, so they now run as normal tests.
+// the round-4 review). The fixes have landed, so they now run as normal tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ import { editJson } from '../../src/jsonfile.js';
 import { deepEqual } from '../../src/model.js';
 import { looksLikeSecret } from '../../src/secrets.js';
 
-const userYml = (sb) => path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml');
+const userYml = (sb) => path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml');
 const projYml = (sb) => path.join(sb.project, 'mcp.yml');
 
 async function runIn(sb, args, { env = {}, tty = false } = {}) {
@@ -41,7 +41,7 @@ const T = 'abc12345xyz'; // short query token: only a secret because of its name
 // 1. Secrets after a variable host, in every placeholder syntax
 // ---------------------------------------------------------------------------
 
-test('r4 secrets: a token after a ${VAR} host is caught in every reference syntax mcp-sync strips', () => {
+test('r4 secrets: a token after a ${VAR} host is caught in every reference syntax mcp-same-page strips', () => {
   for (const url of [
     `\${MCP_BASE}?token=${T}`,
     `\${MCP_BASE}#access_token=${T}`,

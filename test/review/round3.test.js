@@ -4,7 +4,7 @@
 // secret checks, and re-checks the round-1 rollback test the builder edited.
 //
 // The 9 tests that were marked `todo` encoded the round-3 findings (see
-// mcp-sync.review3.md). The fixes have landed, so they now run as normal tests.
+// the round-3 review). The fixes have landed, so they now run as normal tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ import { editToml, parseHeaderKey } from '../../src/tomlfile.js';
 import { deepEqual } from '../../src/model.js';
 import { looksLikeSecret, findSecrets } from '../../src/secrets.js';
 
-const userYml = (sb) => path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml');
+const userYml = (sb) => path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml');
 const projYml = (sb) => path.join(sb.project, 'mcp.yml');
 
 async function runIn(sb, args, env = {}) {
@@ -238,7 +238,7 @@ test('r3 JSON: a VS Code settings.json (comments, trailing commas, nested mcp.se
     "**/node_modules": true,
   },
   "mcp": {
-    // servers managed by mcp-sync
+    // servers managed by mcp-same-page
     "servers": {
       "old": { "command": "old" }, // going away
       // keep me: describes "keep"
@@ -255,7 +255,7 @@ test('r3 JSON: a VS Code settings.json (comments, trailing commas, nested mcp.se
   assert.deepEqual(doc.mcp.servers, { keep: { type: 'stdio', command: 'node', args: ['k.js'] }, change: { command: 'after' }, new: { type: 'http', url: 'https://x.example/mcp' } });
   assert.deepEqual(doc.mcp.discovery, { enabled: true });
   assert.equal(doc['workbench.colorTheme'], 'Default Dark+');
-  for (const c of ['// Place your settings', '// bigger', '/* files */', '// servers managed by mcp-sync', '// trailing']) assert.ok(out.includes(c), `lost ${c}\n${out}`);
+  for (const c of ['// Place your settings', '// bigger', '/* files */', '// servers managed by mcp-same-page', '// trailing']) assert.ok(out.includes(c), `lost ${c}\n${out}`);
 });
 
 test('r3 JSON: removing a server does not delete the comment that sits above the NEXT (untouched) server', () => {
@@ -566,7 +566,7 @@ test('r3 R2-M2: a flagged JSON header blob is masked in the user-scope diff (JSO
   put(userYml(sb), `clients: [claude-code, codex]\nservers:\n  remote:\n    command: npx\n    args: [-y, mcp-remote, "https://mcp.example.com/sse", --headers, '{"X-Api-Key":"hunter2hunter2"}']\n`);
   const r = run(sb, ['--user']);
   assert.equal(r.code, 0, r.out);
-  assert.match(r.out, /looks like a literal secret/); // mcp-sync itself flags it ...
+  assert.match(r.out, /looks like a literal secret/); // mcp-same-page itself flags it ...
   assert.ok(!r.out.includes('hunter2hunter2'), `... and then prints it:\n${r.out}`);
 });
 
@@ -596,6 +596,6 @@ test('r3 rollback: a failure on the 2nd file puts the 1st back byte for byte, re
   assert.equal(fs.readFileSync(path.join(sb.project, '.mcp.json'), 'utf8'), orig);
   assert.equal(fs.existsSync(path.join(sb.project, '.gemini')), false);
   assert.deepEqual(Object.keys(snapshot(sb.project)).sort(), ['.mcp.json', 'mcp.yml']);
-  const backups = fs.readdirSync(path.join(sb.home, '.mcp-sync', 'backups'));
+  const backups = fs.readdirSync(path.join(sb.home, '.mcp-same-page', 'backups'));
   assert.ok(backups.every((d) => d.endsWith('-rolled-back')), backups.join(','));
 });

@@ -1,4 +1,4 @@
-// Edit JSON / JSONC config files in place. Only the server entries mcp-sync
+// Edit JSON / JSONC config files in place. Only the server entries mcp-same-page
 // manages are touched; comments, key order and unrelated settings stay put.
 //
 // Every edit is re-parsed and compared with the document we meant to produce

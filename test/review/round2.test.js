@@ -2,7 +2,7 @@
 // New variants of the round-1 attacks that the existing tests don't cover,
 // plus regression checks for the fixes. Run with `npm test`.
 //
-// Tests marked `todo` encode OPEN round-2 findings (see mcp-sync.review2.md). They
+// Tests marked `todo` encode OPEN round-2 findings (see the round-2 review). They
 // are expected to fail until fixed; drop the todo option when the fix lands.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ import { parseToml, editToml } from '../../src/tomlfile.js';
 import { looksLikeSecret, findSecrets } from '../../src/secrets.js';
 import { extractSecrets } from '../../src/import.js';
 
-const userYml = (sb) => path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml');
+const userYml = (sb) => path.join(sb.home, '.config', 'mcp-same-page', 'mcp.yml');
 const zedSettings = (sb) => path.join(sb.home, '.config', 'zed', 'settings.json');
 const projYml = (sb) => path.join(sb.project, 'mcp.yml');
 
@@ -258,7 +258,7 @@ test('r2 H5 (new): a project-scope symlink pointing outside the project is not s
 
 test('r2 H5 (new): a dangling project-scope symlink does not create a file outside the project unannounced', () => {
   const sb = sandbox();
-  const outside = path.join(sb.root, 'elsewhere', 'created-by-mcp-sync.json');
+  const outside = path.join(sb.root, 'elsewhere', 'created-by-mcp-same-page.json');
   fs.symlinkSync(outside, path.join(sb.project, '.mcp.json'));
   put(projYml(sb), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
   const r = run(sb, ['--yes']);
@@ -363,7 +363,7 @@ test('r2 M2: restore after runs in two different projects only touches the lates
   assert.equal(JSON.parse(fs.readFileSync(path.join(a, '.mcp.json'), 'utf8')).mcpServers.fs, undefined);
 });
 
-test('r2 M2: a file mcp-sync created and the user then edited is not deleted by restore without --force', () => {
+test('r2 M2: a file mcp-same-page created and the user then edited is not deleted by restore without --force', () => {
   const sb = sandbox();
   put(projYml(sb), 'clients: [gemini]\nservers:\n  fs:\n    command: npx\n');
   assert.equal(run(sb, ['--yes']).code, 0);
@@ -545,10 +545,10 @@ test('r2 M7: a failure writing the 3rd file rolls back two earlier ones, through
 test('r2 M7: an unwritable backup folder gives a clean error, not a stack trace, and nothing is written', async () => {
   const sb = sandbox();
   put(projYml(sb), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
-  // simulate ~/.mcp-sync being unwritable (chmod is ignored when tests run as root)
+  // simulate ~/.mcp-same-page being unwritable (chmod is ignored when tests run as root)
   const orig = fs.mkdirSync;
   fs.mkdirSync = (p, ...rest) => {
-    if (String(p).includes('.mcp-sync')) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${p}'`), { code: 'EACCES' });
+    if (String(p).includes('.mcp-same-page')) throw Object.assign(new Error(`EACCES: permission denied, mkdir '${p}'`), { code: 'EACCES' });
     return orig(p, ...rest);
   };
   let threw = null;
@@ -561,7 +561,7 @@ test('r2 M7: an unwritable backup folder gives a clean error, not a stack trace,
     fs.mkdirSync = orig;
   }
   assert.ok(!fs.existsSync(path.join(sb.project, '.mcp.json')));
-  assert.equal(threw, null, `main() threw, so bin/mcp-sync.js prints a stack trace: ${threw?.message}`);
+  assert.equal(threw, null, `main() threw, so bin/mcp-same-page.js prints a stack trace: ${threw?.message}`);
   assert.notEqual(r.code, 0);
 });
 
