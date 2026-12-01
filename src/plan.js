@@ -4,8 +4,7 @@ import fs from 'node:fs';
 import { CLIENTS, getClient } from './clients/index.js';
 import { serverForClient, sameServer, Skip, ConfigError } from './model.js';
 import { findSecrets, formatPath, secretFragments } from './secrets.js';
-import { isReadOnly, realTarget, realLocation, isInside } from './backup.js';
-import path from 'node:path';
+import { isReadOnly, realTarget, symlinkRule } from './backup.js';
 import { parseJson, editJson, getPath } from './jsonfile.js';
 import { parseToml, editToml } from './tomlfile.js';
 
@@ -99,24 +98,13 @@ export function buildPlan(cfg, opts, baseCtx) {
     // a project file pointing outside the project, or at nothing, is refused
     // (compared against the real path of the project / home folder, since that folder
     // itself may sit behind a symlink, like /var -> /private/var on macOS)
-    const loc = realLocation(cp.file);
-    const base = scope === 'project' ? cfg.projectDir : ctx.home;
-    const rel = path.relative(base, cp.file);
-    const plain = rel.startsWith('..') || path.isAbsolute(rel)
-      ? path.join(realLocation(path.dirname(cp.file)).real, path.basename(cp.file))
-      : path.join(realLocation(base).real, rel);
-    if (loc.real !== plain || loc.dangling) cp.via = loc.real;
-    if (scope === 'project' && cp.via) {
-      const root = realLocation(cfg.projectDir).real;
-      let why = null;
-      if (loc.dangling) why = `is a broken symlink to ${loc.real}; mcp-sync won't create a file through it`;
-      else if (!isInside(loc.real, root)) why = `is a symlink to ${loc.real}, outside the project; mcp-sync won't write through it in project scope`;
-      if (why) {
-        cp.status = 'error';
-        cp.error = why;
-        result.errors.push(`${client.id}: ${cp.file} ${why}`);
-        continue;
-      }
+    const link = symlinkRule(cp.file, scope, cfg.projectDir, ctx.home);
+    if (link.via) cp.via = link.via;
+    if (link.error) {
+      cp.status = 'error';
+      cp.error = link.error;
+      result.errors.push(`${client.id}: ${cp.file} ${link.error}`);
+      continue;
     }
     let current;
     try {

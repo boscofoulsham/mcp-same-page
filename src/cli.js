@@ -6,7 +6,7 @@ import { CLIENTS, PLANNED, parseClientList, getClient } from './clients/index.js
 import { findConfig, loadConfig, userConfigPath } from './config.js';
 import { buildPlan } from './plan.js';
 import { unifiedDiff } from './diff.js';
-import { startBackup, backupFile, recordWrite, writeFileAtomic, latestBackup, removeCreated, markBackup, readOrNull, hash } from './backup.js';
+import { startBackup, backupFile, recordWrite, writeFileAtomic, latestBackup, removeCreated, markBackup, readOrNull, hash, realTarget, symlinkRule } from './backup.js';
 import { importFrom, renderYaml } from './import.js';
 import { ConfigError } from './model.js';
 import { maskLine, maskForms } from './secrets.js';
@@ -286,8 +286,9 @@ function runSync(opts, ctx, ui, statusOnly) {
       const entry = backupFile(backup, p.file);
       // a new file that holds values resolved from the environment is private
       const mode = !p.exists && p.resolved.length ? 0o600 : undefined;
+      const real = realTarget(p.file);
       const createdDir = writeFileAtomic(p.file, p.after, { expected: p.exists ? p.before : null, mode });
-      recordWrite(backup, entry, p.after, createdDir);
+      recordWrite(backup, entry, p.after, createdDir, { scope: plan.scope, ...(plan.scope === 'project' ? { projectDir: cfg.projectDir } : {}), real });
       written.push({ p, entry, createdDir });
     }
   } catch (e) {
@@ -404,12 +405,14 @@ function runRestore(opts, ctx, ui) {
   const plan = last.entries.map((e) => {
     const now = readOrNull(e.file);
     const changed = e.afterHash !== undefined && now !== null && hash(now) !== e.afterHash;
-    return { ...e, changed, gone: now === null };
+    return { ...e, changed, gone: now === null, ...restoreRule(e, ctx) };
   });
   for (const e of plan) {
-    const what = e.existed ? 'restore' : 'remove ';
+    const what = e.refused ? 'skip   ' : e.existed ? 'restore' : 'remove ';
     let note = e.existed ? '' : '  (mcp-sync created it)';
     if (e.changed) note = opts.force ? '  (changed since mcp-sync wrote it; --force: overwriting)' : '  (changed since mcp-sync wrote it; skipped, --force to overwrite)';
+    if (e.via) note += `  (via symlink -> ${showReal(e.via, ctx)})`;
+    if (e.refused) note = `  (refused: it ${e.refused})`;
     out(`  ${what} ${display(e.file, ctx, ctx.cwd)}${note}`);
   }
   if (!opts.yes) {
@@ -418,7 +421,12 @@ function runRestore(opts, ctx, ui) {
   }
   let skipped = 0;
   const done = [];
+  let refused = 0;
   for (const e of plan) {
+    if (e.refused) {
+      refused++;
+      continue;
+    }
     if (e.changed && !opts.force) {
       skipped++;
       continue;
@@ -429,7 +437,7 @@ function runRestore(opts, ctx, ui) {
       done.push(e.file);
     } catch (x) {
       err(c('31', `error: ${x.message}`));
-      const left = plan.filter((p) => !done.includes(p.file) && !(p.changed && !opts.force));
+      const left = plan.filter((p) => !done.includes(p.file) && !p.refused && !(p.changed && !opts.force));
       err(
         `Restore stopped part-way. ${done.length ? `Put back: ${done.map((f) => display(f, ctx, ctx.cwd)).join(', ')}. ` : ''}` +
           `Not yet: ${left.map((p) => display(p.file, ctx, ctx.cwd)).join(', ')}. The backup copies are still in ${display(last.dir, ctx)}; fix the problem and run \`npx mcp-sync restore --yes\` again.`
@@ -438,10 +446,36 @@ function runRestore(opts, ctx, ui) {
     }
   }
   markBackup(last, 'restored');
+  if (refused) {
+    err(
+      `Restored, except ${refused} file${refused === 1 ? '' : 's'} that ${refused === 1 ? 'is' : 'are'} now a symlink mcp-sync won't follow (see above). ` +
+        `The backup copies are in ${display(last.dir + '-restored', ctx)}.`
+    );
+    return 1;
+  }
   if (skipped) {
     err(`Restored, except ${skipped} file${skipped === 1 ? '' : 's'} changed since mcp-sync wrote ${skipped === 1 ? 'it' : 'them'}. The backup copies are in ${display(last.dir + '-restored', ctx)}.`);
     return 1;
   }
   out('Restored.');
   return 0;
+}
+
+/**
+ * The sync symlink rule, applied again at restore time: the file may have been
+ * swapped for a symlink since mcp-sync wrote it (a git pull can do that). A
+ * project file that now leads outside the project or to nothing is refused, and
+ * so is any file that now leads somewhere other than where mcp-sync wrote, so
+ * restore never writes, or deletes, the target of a link it didn't write through.
+ */
+function restoreRule(e, ctx) {
+  const scope = e.scope ?? 'user';
+  const rule = symlinkRule(e.file, scope, e.projectDir ?? path.dirname(e.file), ctx.home);
+  if (rule.error) return { refused: rule.error, via: rule.via };
+  if (e.real && rule.real !== e.real) {
+    return { refused: `now leads to ${showReal(rule.real, ctx)}, not to ${showReal(e.real, ctx)} where mcp-sync wrote it`, via: rule.via };
+  }
+  // no record of where it was written (an older backup): at least never remove through a link
+  if (!e.real && !e.existed && rule.via) return { refused: 'is now a symlink, and mcp-sync only removes files it created', via: rule.via };
+  return { via: rule.via };
 }

@@ -22,29 +22,109 @@ export function realTarget(file) {
   return realLocation(file).real;
 }
 
+export class SymlinkLoopError extends Error {}
+
+const MAX_LINKS = 40; // what Linux allows before ELOOP
+
 /**
  * Where a write to `file` would really land, following symlinks on the file
  * and on its folders. dangling: the file is a symlink to nothing.
+ *
+ * `..` in a link target is applied after the part before it is resolved, as
+ * the OS does (sub/../x.json with sub -> /elsewhere/a/b is /elsewhere/a/x.json,
+ * not ./x.json). A symlink loop throws SymlinkLoopError.
  */
 export function realLocation(file) {
   const abs = path.resolve(file);
-  let st;
-  try {
-    st = fs.lstatSync(abs);
-  } catch {
-    st = null;
-  }
-  if (st?.isSymbolicLink()) {
+  if (fs.existsSync(abs)) {
     try {
-      return { real: fs.realpathSync(abs), dangling: false };
-    } catch {
-      return { real: realLocation(path.resolve(path.dirname(abs), fs.readlinkSync(abs))).real, dangling: true };
+      return { real: fs.realpathSync.native(abs), dangling: false };
+    } catch (e) {
+      if (e.code !== 'ELOOP') throw e;
     }
   }
-  if (st) return { real: fs.realpathSync(abs), dangling: false };
-  const parent = path.dirname(abs);
-  if (parent === abs) return { real: abs, dangling: false };
-  return { real: path.join(realLocation(parent).real, path.basename(abs)), dangling: false };
+  const r = walk(abs, { links: 0, file: abs });
+  return { real: r.real, dangling: r.lastLink && !r.exists };
+}
+
+function walk(p, state) {
+  const { root } = path.parse(p);
+  const parts = p.slice(root.length).split(/[\\/]+/);
+  let cur = root;
+  let exists = true;
+  let lastLink = false;
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    lastLink = false;
+    if (part === '..') {
+      cur = path.dirname(cur);
+      exists = exists && fs.existsSync(cur);
+      continue;
+    }
+    const next = path.join(cur, part);
+    let st = null;
+    if (exists) {
+      try {
+        st = fs.lstatSync(next);
+      } catch (e) {
+        if (e.code !== 'ENOENT' && e.code !== 'ENOTDIR') throw e;
+      }
+    }
+    if (st?.isSymbolicLink()) {
+      if (++state.links > MAX_LINKS) {
+        throw new SymlinkLoopError(`${state.file} is a symlink loop (or a chain of more than ${MAX_LINKS} links), so mcp-sync can't tell where it leads`);
+      }
+      const target = fs.readlinkSync(next);
+      // not path.resolve: that would apply ".." before the link in front of it is followed
+      const r = walk(path.isAbsolute(target) ? target : cur + path.sep + target, state);
+      cur = r.real;
+      exists = r.exists;
+      lastLink = true;
+    } else {
+      cur = next;
+      exists = st !== null;
+    }
+  }
+  return { real: cur, exists, lastLink };
+}
+
+/**
+ * The symlink rule for one config file. via: where it really leads, when that
+ * isn't the plain path. error: why a write there is refused. In project scope
+ * a file that leads outside the project, or to nothing, is refused, so a cloned
+ * repo can't make mcp-sync write elsewhere. User files may point anywhere
+ * (dotfiles setups). A symlink loop is refused in either scope.
+ */
+export function symlinkRule(file, scope, projectDir, home) {
+  let loc;
+  try {
+    loc = realLocation(file);
+  } catch (e) {
+    if (e instanceof SymlinkLoopError) return { error: 'is a symlink loop; mcp-sync won\'t follow it' };
+    throw e;
+  }
+  const base = scope === 'project' ? projectDir : home;
+  const rel = path.relative(base, file);
+  let plain;
+  try {
+    plain = rel.startsWith('..') || path.isAbsolute(rel)
+      ? path.join(realLocation(path.dirname(file)).real, path.basename(file))
+      : path.join(realLocation(base).real, rel);
+  } catch (e) {
+    if (e instanceof SymlinkLoopError) return { error: 'sits under a symlink loop; mcp-sync won\'t follow it' };
+    throw e;
+  }
+  const via = loc.real !== plain || loc.dangling ? loc.real : null;
+  if (scope === 'project' && via) {
+    const root = realLocation(projectDir).real;
+    if (!isInside(loc.real, root)) {
+      return { via, real: loc.real, error: `is a symlink to ${loc.real}, outside the project; mcp-sync won't write through it in project scope` };
+    }
+    if (loc.dangling) {
+      return { via, real: loc.real, error: `is a broken symlink (it points to ${loc.real}, which doesn't exist); mcp-sync won't create a file through it` };
+    }
+  }
+  return { via, real: loc.real };
 }
 
 export function isInside(p, root) {
@@ -93,9 +173,11 @@ export function backupFile(set, file) {
 }
 
 /** Note what was written, so restore can tell if the file changed since. */
-export function recordWrite(set, entry, text, createdDir) {
+export function recordWrite(set, entry, text, createdDir, meta = {}) {
   entry.afterHash = hash(text);
   if (createdDir) entry.createdDir = createdDir;
+  // scope, projectDir and the real path written, so restore can apply the same symlink rule
+  Object.assign(entry, meta);
   saveManifest(set);
 }
 
