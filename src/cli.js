@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { CLIENTS, PLANNED, parseClientList } from './clients/index.js';
+import { CLIENTS, PLANNED, parseClientList, getClient } from './clients/index.js';
 import { findConfig, loadConfig, userConfigPath } from './config.js';
 import { buildPlan } from './plan.js';
 import { unifiedDiff } from './diff.js';
@@ -270,19 +270,21 @@ function runImport(opts, ctx, ui) {
   const target = opts.out ? path.resolve(ctx.cwd, opts.out) : scope === 'user' ? userConfigPath(ctx) : path.join(ctx.cwd, 'mcp.yml');
   const projectDir = scope === 'user' ? ctx.cwd : path.dirname(target);
 
-  // default scope: the project file if this client has one here, else the user file
-  let useScope = scope;
+  // default: the project file. If there isn't one, say how to import the user file instead.
+  const useScope = scope ?? 'project';
   let res;
-  if (!useScope) {
-    try {
-      res = importFrom(from, { scope: 'project', ctx, keepSecrets: opts['keep-secrets'], projectDir });
-      useScope = 'project';
-    } catch {
-      res = importFrom(from, { scope: 'user', ctx, keepSecrets: opts['keep-secrets'], projectDir });
-      useScope = 'user';
-    }
-  } else {
+  try {
     res = importFrom(from, { scope: useScope, ctx, keepSecrets: opts['keep-secrets'], projectDir });
+  } catch (e) {
+    const client = getClient(from);
+    const userFile = client.paths.user?.({ ...ctx, projectDir });
+    if (!scope && userFile && fs.existsSync(userFile)) {
+      throw new ConfigError(
+        `${e.message.replace(ctx.cwd + path.sep, '')}. Your user-level ${client.name} servers are in ${display(userFile, ctx)}; ` +
+          `import those with:\n  npx mcp-sync import --from ${from} --user`
+      );
+    }
+    throw new ConfigError(e.message);
   }
   const yamlScope = useScope;
   const text = renderYaml({ scope: yamlScope, clients: res.clients, servers: res.servers }, display(res.file, ctx, projectDir));

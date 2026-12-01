@@ -4,7 +4,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { sandbox, put, run, snapshot, fixture } from './helpers.js';
+import { spawnSync } from 'node:child_process';
+import { sandbox, put, run, snapshot, fixture, BIN } from './helpers.js';
 import { getClient } from '../src/clients/index.js';
 import { parseJson } from '../src/jsonfile.js';
 import { parseToml } from '../src/tomlfile.js';
@@ -97,6 +98,23 @@ test('e2e: import will not overwrite an existing mcp.yml without --force', () =>
   const f = run(sb, ['import', '--from', 'cursor', '--force']);
   assert.equal(f.code, 0, f.out);
   assert.match(f.out, /Backed up the old mcp.yml/);
+});
+
+test('e2e: import without --user points at the user file when the project has none', () => {
+  const sb = sandbox();
+  put(path.join(sb.home, '.claude.json'), fixture('claude-code/claude.json'));
+  const r = run(sb, ['import', '--from', 'claude-code']);
+  assert.equal(r.code, 1);
+  assert.match(r.stderr, /\.mcp\.json does not exist/);
+  assert.match(r.stderr, /npx mcp-sync import --from claude-code --user/);
+  assert.ok(!fs.existsSync(path.join(sb.project, 'mcp.yml')));
+});
+
+test('e2e: piping into head does not crash', () => {
+  const sb = projectWithClients();
+  const r = spawnSync('sh', ['-c', `"${process.execPath}" "${BIN}" | head -1`], { cwd: sb.project, env: { PATH: process.env.PATH, HOME: sb.home, NO_COLOR: '1' }, encoding: 'utf8' });
+  assert.equal(r.status, 0);
+  assert.doesNotMatch(r.stderr, /EPIPE/);
 });
 
 // --- sync ------------------------------------------------------------------------
