@@ -1,7 +1,7 @@
 // Heuristics for spotting literal secrets. False positives are possible; the
 // goal is to stop tokens landing in files that get committed.
 
-import { literalText } from './refs.js';
+import { literalText, parseRefs } from './refs.js';
 
 const TOKEN_PATTERNS = [
   /\bsk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{16,}/, // OpenAI / Anthropic style keys
@@ -17,7 +17,8 @@ const TOKEN_PATTERNS = [
   /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/, // JWT
 ];
 
-const SECRET_NAME = /(token|secret|passw(or)?d|api[_-]?key|apikey|auth|credential|private[_-]?key|access[_-]?key|bearer|session)/i;
+// `key` on its own or as a suffix (?key=, MY_SERVICE_KEY) counts too
+const SECRET_NAME = /(token|secret|passw(or)?d|api[_-]?key|apikey|auth|credential|private[_-]?key|access[_-]?key|bearer|session|(^|[_-])key$)/i;
 const NOT_SECRET_NAME = /(url|uri|endpoint|host|path|dir|file|mode|type|region|scope|header|enabled|timeout)$/i;
 
 function entropy(s) {
@@ -41,12 +42,33 @@ function looksRandom(s) {
   );
 }
 
+function urlHasSecret(lit) {
+  let u;
+  try {
+    u = new URL(lit);
+  } catch {
+    return false;
+  }
+  if (u.password) return true;
+  if (u.username && looksRandom(decodeURIComponent(u.username))) return true;
+  for (const [k, v] of u.searchParams) {
+    if ((SECRET_NAME.test(k) && v.length >= 8) || looksRandom(v)) return true;
+  }
+  // opaque tokens in the path, e.g. https://host/u/3f9a.../sse
+  return u.pathname.split('/').some((seg) => looksRandom(decodeURIComponent(seg)));
+}
+
 /**
  * Does this value look like a literal secret?
  * key: the env var / header / field name it sits under (may be undefined).
  */
 export function looksLikeSecret(value, key) {
-  if (typeof value !== 'string' || value.length < 8) return false;
+  if (typeof value !== 'string') return false;
+  // defaults are written out literally: ${TOKEN:-ghp_...}
+  for (const p of parseRefs(value)) {
+    if (p.ref && p.def && looksLikeSecret(p.def, key)) return true;
+  }
+  if (value.length < 8) return false;
   // drop references of any flavour: ${VAR}, ${env:VAR}, ${input:id}, {env:VAR}
   const lit = literalText(value)
     .replace(/\$\{[^}]*\}/g, '')
@@ -54,22 +76,12 @@ export function looksLikeSecret(value, key) {
     .trim();
   if (!lit) return false;
   if (TOKEN_PATTERNS.some((re) => re.test(lit))) return true;
-  // "Bearer abc..." with a literal token
-  const bearer = /^(bearer|token|basic)\s+(\S{12,})$/i.exec(lit);
-  if (bearer) return true;
-  // URL with credentials in the query string or userinfo
-  if (/^[a-z]+:\/\//i.test(lit)) {
-    try {
-      const u = new URL(lit);
-      if (u.password) return true;
-      for (const [k, v] of u.searchParams) {
-        if (SECRET_NAME.test(k) && v.length >= 8) return true;
-      }
-    } catch {
-      /* not a URL */
-    }
-    return false;
-  }
+  // "Bearer abc..." with a literal token, anywhere in the string
+  if (/(?:^|[\s:=])(bearer|token|basic)\s+([^\s$]{12,})/i.test(lit)) return true;
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(lit)) return urlHasSecret(lit);
+  // "Name: value" header strings, e.g. mcp-remote's --header "X-Api-Key: abc..."
+  const header = /^([A-Za-z][A-Za-z0-9_-]+)\s*:\s*(\S.*)$/.exec(lit);
+  if (header && lit === value.trim()) return looksLikeSecret(header[2], header[1]);
   if (lit.startsWith('/') || lit.startsWith('./') || lit.startsWith('~')) return false;
   // whole value is literal and the name says secret
   const wholeLiteral = lit === value.trim();

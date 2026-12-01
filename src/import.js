@@ -2,7 +2,8 @@
 import YAML from 'yaml';
 import { getClient, CLIENTS } from './clients/index.js';
 import { readClientServers } from './plan.js';
-import { findSecrets } from './secrets.js';
+import { findSecrets, looksLikeSecret } from './secrets.js';
+import { parseRefs } from './refs.js';
 import { isPlainObject } from './model.js';
 
 function envName(server, key) {
@@ -21,47 +22,101 @@ function setAt(obj, p, v) {
   parent[p[p.length - 1]] = v;
 }
 
+/**
+ * Replace one secret-looking string with a version that uses ${VAR}
+ * references. Returns { value, vars }. Falls back to swapping the whole
+ * string for one variable when the secret can't be cut out cleanly.
+ */
+function replaceSecret(value, name, key, parentKey, pickVar) {
+  const whole = (base) => {
+    const v = pickVar(envName(name, base));
+    return { value: `\${${v}}`, vars: [v] };
+  };
+  // ${TOKEN:-<secret>}: drop the default, keep the reference
+  const parts = parseRefs(value);
+  if (parts.some((p) => p.ref && p.def && looksLikeSecret(p.def, key))) {
+    const out = parts.map((p) => (p.text !== undefined ? p.text : `\${${p.ref}}`)).join('');
+    return { value: out, vars: parts.filter((p) => p.ref).map((p) => p.ref) };
+  }
+  if (parentKey === 'env' && typeof key === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+    const v = pickVar(key, true);
+    return { value: `\${${v}}`, vars: [v] };
+  }
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    // query-string secrets can be cut out one by one; tokens in the path or a
+    // user:password@ part can't, so the whole URL becomes ${NAME_URL}
+    try {
+      const u = new URL(value);
+      if (!u.password && !u.username) {
+        let out = value;
+        const vars = [];
+        for (const [k, v] of u.searchParams) {
+          if (!looksLikeSecret(`${k}=${v}`) && !looksLikeSecret(v, k)) continue;
+          const variable = pickVar(envName(name, k));
+          const before = out;
+          out = out.replace(`${k}=${encodeURIComponent(v)}`, `${k}=\${${variable}}`);
+          if (out === before) out = out.replace(`${k}=${v}`, `${k}=\${${variable}}`);
+          vars.push(variable);
+        }
+        if (vars.length && !looksLikeSecret(out, key)) return { value: out, vars };
+      }
+    } catch {
+      /* fall through */
+    }
+    return whole('URL');
+  }
+  const eq = /^(--?[A-Za-z0-9_-]+=)(.*)$/.exec(value);
+  if (eq) {
+    const v = pickVar(envName(name, eq[1].replace(/^-+|=$/g, '')));
+    return { value: `${eq[1]}\${${v}}`, vars: [v] };
+  }
+  // "Authorization: Bearer x", "X-Api-Key: x", "Bearer x"
+  const pre = /^((?:[A-Za-z][A-Za-z0-9_-]+\s*:\s*)?(?:(?:bearer|token|basic)\s+)?)(\S+)$/i.exec(value);
+  if (pre && pre[1]) {
+    const header = /^([A-Za-z][A-Za-z0-9_-]+)\s*:/.exec(pre[1]);
+    const base = header && header[1].toLowerCase() !== 'authorization' ? header[1] : 'TOKEN';
+    const v = pickVar(envName(name, String(key).toLowerCase() === 'authorization' ? 'TOKEN' : base));
+    return { value: `${pre[1]}\${${v}}`, vars: [v] };
+  }
+  const base = typeof key === 'number' || key === undefined ? 'SECRET' : String(key).toLowerCase() === 'authorization' ? 'TOKEN' : String(key);
+  return whole(base);
+}
+
 /** Replace literal secrets with ${VAR} references. Returns [{ server, variable, where }]. */
 export function extractSecrets(name, server, used) {
   const moved = [];
-  const pickVar = (base) => {
+  // a free variable name; an env key keeps its own name when it can
+  const pickVar = (base, exact = false) => {
     let v = base;
-    for (let n = 2; used.has(v); n++) v = `${base}_${n}`;
+    if (used.has(v)) {
+      const stem = exact ? envName(name, base) : base;
+      v = stem;
+      for (let n = 2; used.has(v); n++) v = `${stem}_${n}`;
+    }
     used.add(v);
     return v;
   };
-  for (const hit of findSecrets(server)) {
-    const p = hit.path;
-    const value = getAt(server, p);
-    const parentKey = p[p.length - 2];
-    const key = p[p.length - 1];
-    let replacement;
-    let variable;
-    if (parentKey === 'env' && typeof key === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
-      variable = used.has(key) ? pickVar(envName(name, key)) : (used.add(key), key);
-      replacement = `\${${variable}}`;
-    } else if (parentKey === 'args' || typeof key === 'number') {
-      const eq = /^(--?[A-Za-z0-9_-]+=)(.*)$/.exec(value);
-      variable = pickVar(envName(name, hit.key || 'secret'));
-      replacement = eq ? `${eq[1]}\${${variable}}` : `\${${variable}}`;
-    } else if (/^[a-z]+:\/\//i.test(value)) {
-      const u = new URL(value);
-      let out = value;
-      for (const [k, v] of u.searchParams) {
-        if (v.length >= 8) {
-          variable = pickVar(envName(name, k));
-          out = out.replace(`${k}=${encodeURIComponent(v)}`, `${k}=\${${variable}}`).replace(`${k}=${v}`, `${k}=\${${variable}}`);
-        }
+  for (let pass = 0; pass < 3; pass++) {
+    const hits = findSecrets(server);
+    if (!hits.length) break;
+    for (const hit of hits) {
+      const p = hit.path;
+      const value = getAt(server, p);
+      const parentKey = p[p.length - 2];
+      const key = typeof p[p.length - 1] === 'number' ? hit.key : p[p.length - 1];
+      let r;
+      if (pass === 0) r = replaceSecret(value, name, key, parentKey, pickVar);
+      else {
+        // still flagged after the first pass: replace the whole value
+        const v = pickVar(envName(name, 'SECRET'));
+        r = { value: `\${${v}}`, vars: [v] };
       }
-      replacement = out;
-    } else {
-      const pre = /^((?:bearer|token|basic)\s+)(.*)$/i.exec(value);
-      const base = String(key).toLowerCase() === 'authorization' ? 'TOKEN' : String(key);
-      variable = pickVar(envName(name, base));
-      replacement = pre ? `${pre[1]}\${${variable}}` : `\${${variable}}`;
+      setAt(server, p, r.value);
+      for (const variable of r.vars) moved.push({ server: name, variable, where: p.join('.') });
     }
-    setAt(server, p, replacement);
-    moved.push({ server: name, variable, where: p.join('.') });
+  }
+  if (findSecrets(server).length) {
+    throw new Error(`couldn't move every secret out of server "${name}"; edit the source config by hand first. mcp.yml was not written.`);
   }
   return moved;
 }

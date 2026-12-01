@@ -167,7 +167,7 @@ export function buildPlan(cfg, opts, baseCtx) {
         if (client.id === 'opencode') {
           for (const n of removes) if (current.doc?.mcp?.[n] && !current.doc?.mcp?.servers?.[n]) removeOps.push(['mcp', n]);
         }
-        cp.after = editJson(cp.before, setOps, removeOps, client.newFile ? client.newFile() : {});
+        cp.after = editJson(cp.before, setOps, removeOps, client.newFile ? client.newFile() : {}, cp.file);
       }
       cp.status = cp.exists ? 'changed' : 'create';
       cp.count = Object.keys(sets).length;
