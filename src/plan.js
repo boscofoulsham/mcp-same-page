@@ -2,7 +2,7 @@
 // would change. Nothing here writes to disk.
 import fs from 'node:fs';
 import { CLIENTS, getClient } from './clients/index.js';
-import { serverForClient, deepEqual, Skip, ConfigError } from './model.js';
+import { serverForClient, sameServer, Skip, ConfigError } from './model.js';
 import { findSecrets, formatPath } from './secrets.js';
 import { parseJson, editJson, getPath } from './jsonfile.js';
 import { parseToml, editToml } from './tomlfile.js';
@@ -39,7 +39,8 @@ export function buildPlan(cfg, opts, baseCtx) {
   const ctx = { ...baseCtx, projectDir: cfg.projectDir };
   const scope = opts.scope ?? cfg.scope;
   const scfg = { ...cfg, scope };
-  const result = { scope, clients: [], secretIssues: [], errors: [] };
+  // values never echoed to the terminal: literal secrets and resolved env values
+  const result = { scope, clients: [], secretIssues: [], errors: [], redact: new Set() };
 
   // secrets: checked once per server, against everything that could be written
   const secretServers = new Set();
@@ -47,6 +48,12 @@ export function buildPlan(cfg, opts, baseCtx) {
     for (const hit of findSecrets(raw)) {
       const where = `servers.${name}.${formatPath(hit.path)}`;
       result.secretIssues.push({ server: name, where });
+      const v = hit.path.reduce((o, k) => o?.[k], raw);
+      if (typeof v === 'string') {
+        result.redact.add(v);
+        const tail = /^(?:--?[A-Za-z0-9_-]+=|(?:bearer|token|basic)\s+)(.+)$/i.exec(v);
+        if (tail) result.redact.add(tail[1]);
+      }
       secretServers.add(name);
     }
   }
@@ -123,11 +130,12 @@ export function buildPlan(cfg, opts, baseCtx) {
       }
       if (sctx.resolved.size) {
         cp.resolved.push({ name, vars: [...sctx.resolved] });
+        for (const v of sctx.resolved) if ((ctx.env[v] ?? '').length >= 4) result.redact.add(ctx.env[v]);
       }
       sets[name] = native;
       const cur = current.servers[name];
       if (cur === undefined) cp.changes.push({ name, kind: 'added' });
-      else if (!deepEqual(cur, native)) cp.changes.push({ name, kind: 'changed' });
+      else if (!sameServer(cur, native)) cp.changes.push({ name, kind: 'changed' });
       else if (client.extraRemovals?.(current.doc, name).length) cp.changes.push({ name, kind: 'changed', why: 'moved to the current format' });
     }
     for (const name of Object.keys(current.servers)) {

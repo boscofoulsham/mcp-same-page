@@ -70,6 +70,7 @@ export function parseArgs(argv) {
   if (opts.y) opts.yes = true;
   if (opts.h) opts.help = true;
   if (opts.v) opts.version = true;
+  if (opts['allow-secrets']) opts.allowSecrets = true;
   return opts;
 }
 
@@ -226,16 +227,22 @@ function runSync(opts, ctx, ui, statusOnly) {
     return pending.length || plan.errors.length ? 1 : 0;
   }
 
-  for (const p of pending) {
-    out('');
-    out(c('1', `--- ${display(p.file, ctx, cfg.projectDir)} (${p.client.name})${p.status === 'create' ? ' new file' : ''}`));
-    out(unifiedDiff(p.before, p.after, { color: ui.color }));
-  }
-  out('');
   if (plan.errors.length) {
+    out('');
     err('Nothing written: fix the errors above first.');
     return 1;
   }
+  const redact = (text) => {
+    let t = text;
+    for (const v of [...plan.redact].sort((a, b) => b.length - a.length)) t = t.split(v).join('***');
+    return t;
+  };
+  for (const p of pending) {
+    out('');
+    out(c('1', `--- ${display(p.file, ctx, cfg.projectDir)} (${p.client.name})${p.status === 'create' ? ' new file' : ''}`));
+    out(redact(unifiedDiff(p.before, p.after, { color: ui.color })));
+  }
+  out('');
   if (!pending.length) {
     out('Everything is in sync. Nothing to write.');
     return 0;

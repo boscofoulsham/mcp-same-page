@@ -1,7 +1,7 @@
 // Heuristics for spotting literal secrets. False positives are possible; the
 // goal is to stop tokens landing in files that get committed.
 
-import { literalText, parseRefs } from './refs.js';
+import { literalText } from './refs.js';
 
 const TOKEN_PATTERNS = [
   /\bsk-(?:ant-|proj-|live-)?[A-Za-z0-9_-]{16,}/, // OpenAI / Anthropic style keys
@@ -47,7 +47,11 @@ function looksRandom(s) {
  */
 export function looksLikeSecret(value, key) {
   if (typeof value !== 'string' || value.length < 8) return false;
-  const lit = literalText(value).trim();
+  // drop references of any flavour: ${VAR}, ${env:VAR}, ${input:id}, {env:VAR}
+  const lit = literalText(value)
+    .replace(/\$\{[^}]*\}/g, '')
+    .replace(/\{env:[^}]*\}/g, '')
+    .trim();
   if (!lit) return false;
   if (TOKEN_PATTERNS.some((re) => re.test(lit))) return true;
   // "Bearer abc..." with a literal token
@@ -68,7 +72,7 @@ export function looksLikeSecret(value, key) {
   }
   if (lit.startsWith('/') || lit.startsWith('./') || lit.startsWith('~')) return false;
   // whole value is literal and the name says secret
-  const wholeLiteral = parseRefs(value).every((p) => p.text !== undefined);
+  const wholeLiteral = lit === value.trim();
   if (key && SECRET_NAME.test(key) && !NOT_SECRET_NAME.test(key) && wholeLiteral) {
     if (/^(true|false|\d+)$/i.test(lit)) return false;
     return true;

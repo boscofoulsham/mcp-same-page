@@ -122,6 +122,25 @@ export function deepEqual(a, b) {
   return ka.length === kb.length && ka.every((k) => deepEqual(a[k], b[k]));
 }
 
+/** Compare two server entries, treating empty maps (e.g. "env": {}) as absent. */
+export function sameServer(a, b) {
+  const strip = (v) => {
+    if (Array.isArray(v)) return v.map(strip);
+    if (isPlainObject(v) || (v && typeof v === 'object' && Object.getPrototypeOf(v) === null)) {
+      const out = {};
+      for (const [k, x] of Object.entries(v)) {
+        const y = strip(x);
+        if (y === undefined) continue;
+        if (y && typeof y === 'object' && !Array.isArray(y) && !Object.keys(y).length) continue;
+        out[k] = y;
+      }
+      return out;
+    }
+    return v;
+  };
+  return deepEqual(strip(a), strip(b));
+}
+
 /** Drop undefined values and empty maps so written configs stay tidy. */
 export function compact(obj) {
   const out = {};
