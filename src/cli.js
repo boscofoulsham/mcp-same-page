@@ -9,7 +9,7 @@ import { unifiedDiff } from './diff.js';
 import { startBackup, backupFile, recordWrite, writeFileAtomic, latestBackup, removeCreated, markBackup, readOrNull, hash } from './backup.js';
 import { importFrom, renderYaml } from './import.js';
 import { ConfigError } from './model.js';
-import { maskLine } from './secrets.js';
+import { maskLine, maskForms } from './secrets.js';
 
 const require = createRequire(import.meta.url);
 const VERSION = require('../package.json').version;
@@ -256,9 +256,11 @@ function runSync(opts, ctx, ui, statusOnly) {
     err('Nothing written: fix the errors above first.');
     return 1;
   }
+  // each value in every form it can appear in a diff (a JSON blob in "args" shows up escaped)
+  const masks = [...new Set([...plan.redact].flatMap(maskForms))].sort((a, b) => b.length - a.length);
   const redact = (text) => {
     let t = text;
-    for (const v of [...plan.redact].sort((a, b) => b.length - a.length)) t = t.split(v).join('***');
+    for (const v of masks) t = t.split(v).join('***');
     return t.split('\n').map(maskLine).join('\n');
   };
   for (const p of pending) {

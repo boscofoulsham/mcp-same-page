@@ -59,7 +59,73 @@ function urlHasSecret(lit) {
     if ((SECRET_NAME.test(k) && v.length >= 8) || looksRandom(v)) return true;
   }
   // opaque tokens in the path, e.g. https://host/u/3f9a.../sse
-  return u.pathname.split('/').some((seg) => looksRandom(decodeURIComponent(seg)));
+  return u.pathname.split('/').some((seg) => looksRandom(safeDecode(seg)));
+}
+
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+// a reference of any flavour followed by a path, query or fragment
+const REF_ANY = /\$\{[^}]*\}|\{env:[^}]*\}/g;
+const REF_THEN_URL = /(?:\$\{[^}]*\}|\{env:[^}]*\})[/?#]/;
+const PLACEHOLDER = 'https://placeholder.invalid/';
+
+/** The literal rest of "${BASE}/path?query" as a URL on a dummy host. */
+function placeholderUrl(lit) {
+  try {
+    return new URL(lit.replace(/^\/+/, '/'), PLACEHOLDER).href;
+  } catch {
+    return '';
+  }
+}
+
+/** Query / fragment values under secret-ish names, e.g. ?token=abc12345 -> abc12345. */
+function urlSecretParams(lit) {
+  let u;
+  try {
+    u = /^[a-z][a-z0-9+.-]*:\/\//i.test(lit) ? new URL(lit) : new URL(lit.replace(/^\/+/, '/'), PLACEHOLDER);
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const params of [u.searchParams, new URLSearchParams(u.hash.replace(/^#/, ''))]) {
+    for (const [k, v] of params) if (v.length >= 8 && (SECRET_NAME.test(k) || looksRandom(v))) out.push(v);
+  }
+  if (u.password) out.push(safeDecode(u.password));
+  return out;
+}
+
+/**
+ * A string that holds a JSON object or array, parsed. References are dropped
+ * first, then (for a bare ${T} used as a value) swapped for 0. null if neither parses.
+ */
+function parseBlob(value, lit) {
+  for (const cand of [lit, value.replace(REF_ANY, '0').trim()]) {
+    if (!/^[[{]/.test(cand)) continue;
+    try {
+      const parsed = JSON.parse(cand);
+      if (parsed && typeof parsed === 'object') return parsed;
+    } catch {
+      /* not JSON */
+    }
+  }
+  return null;
+}
+
+/** "key": "value" / 'key': 'value' pairs in a JSON-like string that doesn't parse. */
+function blobPairs(lit) {
+  // see through escaped quotes: {\"X-Api-Key\":\"...\"} nested in another string
+  return [...lit.replace(/\\+(["'])/g, '$1').matchAll(/["']?([A-Za-z_][\w-]*)["']?\s*:\s*["']([^"']*)["']/g)].map((m) => [m[1], m[2]]);
+}
+
+/** Token-like pieces (known prefixes or long random strings) in a JSON-like string. */
+function blobTokens(lit) {
+  return lit.split(/[^A-Za-z0-9+/=_.-]+/).filter((p) => p.length >= 8 && (looksRandom(p) || TOKEN_PATTERNS.some((re) => re.test(p))));
 }
 
 /**
@@ -83,15 +149,16 @@ export function looksLikeSecret(value, key) {
   // "Bearer abc..." with a literal token, anywhere in the string (also after a quote)
   if (/(?:^|[\s:="'])(bearer|token|basic)\s+([^\s$"']{12,})/i.test(lit)) return true;
   // a JSON-encoded blob, e.g. --headers '{"X-Api-Key": "..."}' or MCP_HEADERS={...}
-  if (/^[[{]/.test(lit)) {
-    try {
-      const parsed = JSON.parse(lit);
-      if (parsed && typeof parsed === 'object') return findSecrets(parsed).length > 0;
-    } catch {
-      /* not JSON */
-    }
+  if (/^[[{]/.test(lit) || /^\s*[[{]/.test(value)) {
+    const parsed = parseBlob(value, lit);
+    if (parsed) return findSecrets(parsed).length > 0;
+    // not valid JSON (single quotes, a bare ${VAR}...): look at its "key": "value" pairs and tokens
+    if (blobPairs(lit).some(([k, v]) => looksLikeSecret(v, k))) return true;
+    if (blobTokens(lit).length) return true;
   }
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(lit)) return urlHasSecret(lit);
+  // ${MCP_BASE}/sse?token=...: the scheme and host are a reference, the rest is literal
+  if (REF_THEN_URL.test(value) && urlHasSecret(placeholderUrl(lit))) return true;
   // "Name: value" header strings, e.g. mcp-remote's --header "X-Api-Key: abc..."
   const header = /^([A-Za-z][A-Za-z0-9_-]+)\s*:\s*(\S.*)$/.exec(lit);
   if (header && lit === value.trim()) return looksLikeSecret(header[2], header[1]);
@@ -152,9 +219,10 @@ export function formatPath(path) {
 
 /**
  * Strings to mask in terminal output: each secret-looking value, plus the
- * token-like pieces inside it ("Bearer abc" -> "abc", URL parts, defaults).
+ * token-like pieces inside it ("Bearer abc" -> "abc", URL parts, defaults,
+ * the values inside a JSON header blob).
  */
-export function secretFragments(obj) {
+export function secretFragments(obj, depth = 0) {
   const out = new Set();
   let hits;
   try {
@@ -170,8 +238,34 @@ export function secretFragments(obj) {
       if (piece.length >= 8 && (looksLikeSecret(piece) || looksRandom(piece) || TOKEN_PATTERNS.some((re) => re.test(piece)))) out.add(piece);
     }
     if (h.key && looksLikeSecret(v, h.key) && !/\s/.test(v)) out.add(v);
+    const lit = literalText(v).replace(REF_ANY, '').trim();
+    for (const p of urlSecretParams(lit)) out.add(p);
+    // a JSON blob ('{"X-Api-Key":"..."}'): the diff shows it escaped, so mask the values inside it too
+    if (/^\s*[[{]/.test(v) || /^[[{]/.test(lit)) {
+      const parsed = parseBlob(v, lit);
+      if (parsed && depth < 4) for (const f of secretFragments(parsed, depth + 1)) out.add(f);
+      else if (!parsed) {
+        for (const [k, x] of blobPairs(lit)) if (x.length >= 6 && looksLikeSecret(x, k)) out.add(x);
+        for (const t of blobTokens(lit)) out.add(t);
+      }
+    }
   }
   return out;
+}
+
+/**
+ * Every form a value can take in a diff: as is, escaped once or twice for a
+ * JSON / TOML string (a header blob inside "args"), and URL-encoded.
+ */
+export function maskForms(v) {
+  const forms = new Set([v]);
+  const esc1 = JSON.stringify(v).slice(1, -1);
+  const esc2 = JSON.stringify(esc1).slice(1, -1);
+  forms.add(esc1);
+  forms.add(esc2);
+  forms.add(encodeURIComponent(v));
+  // TOML writes non-ASCII as is but escapes control characters like JSON; \u00XX vs \uXXXX is the same
+  return [...forms].filter((f) => f.length >= 4);
 }
 
 /**
