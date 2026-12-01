@@ -7,7 +7,7 @@
 import jsonc from 'jsonc-parser';
 import { deepEqual } from './model.js';
 
-const { parse, parseTree, findNodeAtLocation, modify, applyEdits, printParseErrorCode } = jsonc;
+const { parse, parseTree, findNodeAtLocation, modify, applyEdits, printParseErrorCode, createScanner, SyntaxKind } = jsonc;
 
 const BOM = '﻿';
 
@@ -84,6 +84,109 @@ function removeKey(text, p, fo) {
   return out; // still broken: the final verification refuses it
 }
 
+const TRIVIA = new Set([SyntaxKind.Trivia, SyntaxKind.LineBreakTrivia, SyntaxKind.LineCommentTrivia, SyntaxKind.BlockCommentTrivia]);
+
+/** Offset of the first token after `from` that isn't whitespace or a comment, and its kind. */
+function nextToken(text, from) {
+  const sc = createScanner(text.slice(from), false);
+  let k = sc.scan();
+  while (TRIVIA.has(k)) k = sc.scan();
+  return { kind: k, offset: from + sc.getTokenOffset() };
+}
+
+/** Offset of the last comma between from and to (comments skipped), or -1. */
+function lastComma(text, from, to) {
+  const sc = createScanner(text.slice(from, to), false);
+  let at = -1;
+  for (let k = sc.scan(); k !== SyntaxKind.EOF; k = sc.scan()) if (k === SyntaxKind.CommaToken) at = from + sc.getTokenOffset();
+  return at;
+}
+
+/** End of the line holding `at` (before its \r\n / \n), and the offset just past the line break. */
+function lineEnd(text, at) {
+  const nl = text.indexOf('\n', at);
+  if (nl < 0) return { end: text.length, next: text.length };
+  return { end: text[nl - 1] === '\r' ? nl - 1 : nl, next: nl + 1 };
+}
+
+// what may follow a property on its line: nothing, a // comment or a one-line /* */ comment
+const TRIVIA_REST = /^[ \t]*(\/\/.*|\/\*.*?\*\/[ \t]*)?$/;
+
+/**
+ * Cut one property out of the object that starts the text: the key, its value,
+ * its comma and a comment at the end of its line. Comments above it and every
+ * other entry stay exactly as written (jsonc-parser's own removal can delete
+ * the comment above the next entry and reflow that entry). Returns null if the
+ * layout is unusual; the caller then falls back to jsonc-parser.
+ */
+function cutProperty(t, key) {
+  const tree = parseTree(t, [], { allowTrailingComma: true });
+  const props = tree?.type === 'object' ? tree.children ?? [] : [];
+  const idx = props.findIndex((p) => p.children?.[0]?.value === key);
+  if (idx < 0) return null;
+  const P = props[idx];
+  const s = P.offset;
+  const e = P.offset + P.length;
+  const prevEnd = idx > 0 ? props[idx - 1].offset + props[idx - 1].length : tree.offset + 1;
+  const after = nextToken(t, e);
+  const comma = after.kind === SyntaxKind.CommaToken ? after.offset : -1;
+  let end = comma >= 0 ? comma + 1 : e;
+  let start = s;
+  const ls = t.lastIndexOf('\n', s - 1) + 1;
+  const { end: le, next } = lineEnd(t, end);
+  if (ls >= prevEnd && /^[ \t]*$/.test(t.slice(ls, s)) && TRIVIA_REST.test(t.slice(end, le)) && next <= tree.offset + tree.length) {
+    // the property has its line(s) to itself: drop those lines whole
+    start = ls;
+    end = next;
+  } else {
+    while (t[end] === ' ' || t[end] === '\t') end++;
+  }
+  let out = t.slice(0, start) + t.slice(end);
+  if (comma < 0 && idx > 0) {
+    // it was the last entry: the comma after the one before it would now trail
+    const c = lastComma(t, prevEnd, s);
+    if (c >= 0) out = out.slice(0, c) + out.slice(c + 1);
+  }
+  if (props.length === 1) {
+    // the object is now empty: {} rather than a brace on each line
+    const open = tree.offset;
+    const close = open + tree.length - (t.length - out.length) - 1;
+    if (/^\s*$/.test(out.slice(open + 1, close))) out = out.slice(0, open + 1) + out.slice(close);
+  }
+  return out;
+}
+
+/**
+ * Add a property at the end of the object that starts the text, on a line of
+ * its own, without reformatting the entry above it (jsonc-parser reflows that
+ * entry onto several lines). Returns null if the object isn't laid out one
+ * entry per line; the caller then falls back to jsonc-parser.
+ */
+function appendProperty(t, key, value, fo) {
+  const tree = parseTree(t, [], { allowTrailingComma: true });
+  const props = tree?.type === 'object' ? tree.children ?? [] : [];
+  if (!props.length) return null;
+  const last = props[props.length - 1];
+  const e = last.offset + last.length;
+  const ls = t.lastIndexOf('\n', last.offset - 1) + 1;
+  const indent = t.slice(ls, last.offset);
+  if (!/^[ \t]*$/.test(indent) || ls === 0) return null;
+  const after = nextToken(t, e);
+  const trailing = after.kind === SyntaxKind.CommaToken;
+  const from = trailing ? after.offset + 1 : e;
+  const { end: le } = lineEnd(t, from);
+  if (!TRIVIA_REST.test(t.slice(from, le)) || le >= tree.offset + tree.length) return null;
+  const unit = fo.insertSpaces ? ' '.repeat(fo.tabSize) : '\t';
+  const body = JSON.stringify(value, null, unit).split('\n').join(fo.eol + indent);
+  const line = indent + JSON.stringify(key) + ': ' + body + (trailing ? ',' : '');
+  let out = t.slice(0, le) + fo.eol + line + t.slice(le);
+  if (!trailing) out = out.slice(0, e) + ',' + out.slice(e);
+  return out;
+}
+
+/** Parses without errors? */
+const parsesClean = (t) => parseErrors(t).length === 0;
+
 /**
  * Edit the keys of one object, working on that object's own text so that
  * jsonc-parser doesn't re-scan a 10 MB ~/.claude.json once per server.
@@ -99,14 +202,38 @@ function editObjectText(objText, indent, removeKeys, setPairs, fo) {
     counts[k] = (counts[k] ?? 0) + 1;
   }
   const removeSet = new Set(removeKeys);
+  // our own cut and append need the object to start the text, so work on it without the indent
+  let body = t.slice(indent.length);
+  const strict = (s) => {
+    try {
+      JSON.parse(s);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const wasStrict = strict(body);
+  // a cut/append result is used only if it parses (and stays strict JSON if it was)
+  const usable = (s) => s !== null && parsesClean(s) && (!wasStrict || strict(s));
   for (const k of new Set([...removeKeys, ...setPairs.map(([key]) => key)])) {
     // a key repeated in the file: parsers (and the client) use the last copy, jsonc-parser
     // edits the first, so drop the extra copies first
     const keep = removeSet.has(k) ? 0 : 1;
-    for (let n = Object.hasOwn(counts, k) ? counts[k] : 0; n > keep; n--) t = removeKey(t, [k], fo);
+    for (let n = Object.hasOwn(counts, k) ? counts[k] : 0; n > keep; n--) {
+      const cut = cutProperty(body, k);
+      body = usable(cut) ? cut : removeKey(indent + body, [k], fo).slice(indent.length);
+    }
   }
-  for (const [k, v] of setPairs) t = applyEdits(t, modify(t, [k], v, { formattingOptions: fo }));
-  return t.slice(indent.length);
+  for (const [k, v] of setPairs) {
+    const exists = parseTree(body, [], { allowTrailingComma: true })?.children?.some((c) => c.children?.[0]?.value === k);
+    const added = exists ? null : appendProperty(body, k, v, fo);
+    if (usable(added)) body = added;
+    else {
+      t = indent + body;
+      body = applyEdits(t, modify(t, [k], v, { formattingOptions: fo })).slice(indent.length);
+    }
+  }
+  return body;
 }
 
 /**

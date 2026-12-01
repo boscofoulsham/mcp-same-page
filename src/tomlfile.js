@@ -70,13 +70,66 @@ export function parseHeaderKey(s) {
 
 const HEADER_RE = /^\s*(\[\[?)\s*([^\]]*?)\s*(\]\]?)\s*(#.*)?$/;
 
+/** Index just past the closing delimiter `q` at or after i, or -1. Basic strings honour \\ escapes. */
+function closeAt(line, i, q) {
+  for (let j = i; j < line.length; j++) {
+    if (q[0] === '"' && line[j] === '\\') {
+      j++;
+      continue;
+    }
+    if (line.startsWith(q, j)) {
+      // """" or """"" at the end: up to two quotes belong to the string
+      let k = j + q.length;
+      while (q.length === 3 && k < line.length && line[k] === q[0] && k < j + 5) k++;
+      return k;
+    }
+  }
+  return -1;
+}
+
+/**
+ * Is a multi-line string still open after this line? Walks the line as TOML
+ * does: stops at a # comment, skips one-line strings, and opens or closes
+ * """ / ''' strings. (Counting """ anywhere on the line got fooled by a
+ * comment like `# use """ for prompts`.)
+ */
+export function multilineAfter(line, open) {
+  let i = 0;
+  let inML = open;
+  while (i <= line.length) {
+    if (inML) {
+      const k = closeAt(line, i, inML);
+      if (k < 0) return inML;
+      inML = null;
+      i = k;
+      continue;
+    }
+    if (i >= line.length) return null;
+    const ch = line[i];
+    if (ch === '#') return null;
+    if (line.startsWith('"""', i) || line.startsWith("'''", i)) {
+      inML = line.slice(i, i + 3);
+      i += 3;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const k = closeAt(line, i + 1, ch);
+      if (k < 0) return null; // unterminated one-line string: invalid TOML, the parser reports it
+      i = k;
+      continue;
+    }
+    i++;
+  }
+  return inML;
+}
+
 /** Find table headers, skipping lines inside multi-line strings. */
 export function scanHeaders(lines) {
   const headers = [];
   let inML = null; // '"""' or "'''"
   lines.forEach((line, idx) => {
     if (inML) {
-      if (line.includes(inML)) inML = null;
+      inML = multilineAfter(line, inML);
       return;
     }
     const m = HEADER_RE.exec(line);
@@ -85,13 +138,7 @@ export function scanHeaders(lines) {
       if (key) headers.push({ line: idx, path: key, array: m[1] === '[[' });
       return;
     }
-    for (const q of ['"""', "'''"]) {
-      const count = line.split(q).length - 1;
-      if (count % 2 === 1) {
-        inML = q;
-        break;
-      }
-    }
+    inML = multilineAfter(line, null);
   });
   return headers;
 }
