@@ -147,20 +147,34 @@ export function editToml(text, sets, removes, file = 'config.toml') {
   const out = [];
   const placed = new Set();
   out.push(...lines.slice(0, headers.length ? starts[0] : lines.length));
+  const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+  const isComment = (l) => /^\s*#/.test(l);
   headers.forEach((h, i) => {
     const end = i + 1 < headers.length ? starts[i + 1] : lines.length;
     const owner = blockOwner[i];
-    if (!owner) {
+    if (owner === null) {
       out.push(...lines.slice(starts[i], end));
       return;
     }
-    if (placed.has(owner)) return; // later sub-tables of a server already replaced
+    // Comments are not data, so the verify step can't see them. Keep every
+    // standalone comment in a replaced table, and anything after its last key
+    // (a banner for the next section, blank lines) stays where it was.
+    const body = lines.slice(h.line + 1, end);
+    let last = body.length - 1;
+    while (last >= 0 && (body[last].trim() === '' || isComment(body[last]))) last--;
+    const inner = body.slice(0, last + 1).filter(isComment);
+    const tail = body.slice(last + 1);
+    const first = !placed.has(owner);
     placed.add(owner);
-    if (sets[owner]) {
+    if (first && has(sets, owner)) {
       out.push(...lines.slice(starts[i], h.line)); // keep the comment above the server
       out.push(...renderServer(owner, sets[owner]).split('\n'));
-      if (end < lines.length) out.push('');
+      out.push(...inner);
     }
+    // a removed server (or a later sub-table of one already written) keeps only
+    // the trailing comments, which belong to what follows
+    if (tail.length) out.push(...tail);
+    else if (first && has(sets, owner) && end < lines.length) out.push('');
   });
   const toAppend = Object.keys(sets).filter((n) => !placed.has(n));
   if (toAppend.length) {
