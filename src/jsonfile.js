@@ -165,15 +165,37 @@ function cutProperty(t, key) {
 function appendProperty(t, key, value, fo) {
   const tree = parseTree(t, [], { allowTrailingComma: true });
   const props = tree?.type === 'object' ? tree.children ?? [] : [];
-  if (!props.length) return null;
+  if (!tree || tree.type !== 'object') return null;
+  if (!props.length) {
+    // an empty object: jsonc-parser is fine for a bare {}, but it would move any comments
+    // inside it, so with comments the entry goes just before the closing brace
+    const close = tree.offset + tree.length - 1;
+    const inner = t.slice(tree.offset + 1, close);
+    if (!/\/[/*]/.test(inner)) return null;
+    const ls = t.lastIndexOf('\n', close - 1) + 1;
+    if (ls > tree.offset && /^[ \t]*$/.test(t.slice(ls, close))) {
+      const unit = fo.insertSpaces ? ' '.repeat(fo.tabSize) : '\t';
+      const indent = t.slice(ls, close) + unit;
+      const body = JSON.stringify(value, null, unit).split('\n').join(fo.eol + indent);
+      return t.slice(0, ls) + indent + JSON.stringify(key) + ': ' + body + fo.eol + t.slice(ls);
+    }
+    return t.slice(0, close) + JSON.stringify(key) + ':' + JSON.stringify(value) + t.slice(close);
+  }
   const last = props[props.length - 1];
   const e = last.offset + last.length;
   const ls = t.lastIndexOf('\n', last.offset - 1) + 1;
   const indent = t.slice(ls, last.offset);
-  if (!/^[ \t]*$/.test(indent) || ls === 0) return null;
   const after = nextToken(t, e);
   const trailing = after.kind === SyntaxKind.CommaToken;
   const from = trailing ? after.offset + 1 : e;
+  if (!/^[ \t]*$/.test(indent) || ls === 0) {
+    // entries share a line (a minified file): add this one the same way, on that line.
+    // jsonc-parser would spread the whole object over many lines and move its comments.
+    const [k0, v0] = last.children ?? [];
+    const sp = k0 && v0 && /\s/.test(t.slice(k0.offset + k0.length, v0.offset)) ? ' ' : '';
+    const prop = JSON.stringify(key) + ':' + sp + JSON.stringify(value);
+    return trailing ? t.slice(0, from) + sp + prop + ',' + t.slice(from) : t.slice(0, e) + ',' + sp + prop + t.slice(e);
+  }
   const { end: le } = lineEnd(t, from);
   if (!TRIVIA_REST.test(t.slice(from, le)) || le >= tree.offset + tree.length) return null;
   const unit = fo.insertSpaces ? ' '.repeat(fo.tabSize) : '\t';
@@ -224,10 +246,18 @@ function editObjectText(objText, indent, removeKeys, setPairs, fo) {
       body = usable(cut) ? cut : removeKey(indent + body, [k], fo).slice(indent.length);
     }
   }
+  // a container written on one line stays on one line
+  const oneLine = !body.includes('\n');
   for (const [k, v] of setPairs) {
-    const exists = parseTree(body, [], { allowTrailingComma: true })?.children?.some((c) => c.children?.[0]?.value === k);
-    const added = exists ? null : appendProperty(body, k, v, fo);
-    if (usable(added)) body = added;
+    const props = parseTree(body, [], { allowTrailingComma: true })?.children ?? [];
+    const prop = props.findLast((c) => c.children?.[0]?.value === k);
+    let edited = null;
+    if (!prop) edited = appendProperty(body, k, v, fo);
+    else if (oneLine && prop.children?.[1]) {
+      const val = prop.children[1];
+      edited = body.slice(0, val.offset) + JSON.stringify(v) + body.slice(val.offset + val.length);
+    }
+    if (usable(edited)) body = edited;
     else {
       t = indent + body;
       body = applyEdits(t, modify(t, [k], v, { formattingOptions: fo })).slice(indent.length);

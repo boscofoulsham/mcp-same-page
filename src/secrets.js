@@ -42,24 +42,39 @@ function looksRandom(s) {
   );
 }
 
+/**
+ * Literal secrets in a parsed URL: a password, a random user name, query or
+ * fragment values under secret-ish names (or random), random path segments.
+ * Text equal to REF_PH stood for a ${...} reference and doesn't count.
+ */
+function urlFindings(u) {
+  const clean = (x) => x.split(REF_PH).join('');
+  const out = [];
+  const pw = clean(safeDecode(u.password));
+  if (pw) out.push(pw);
+  const user = clean(safeDecode(u.username));
+  if (user && looksRandom(user)) out.push(user);
+  for (const params of [u.searchParams, new URLSearchParams(u.hash.replace(/^#/, ''))]) {
+    // #access_token=... in the fragment too
+    for (const [k, v0] of params) {
+      const v = clean(v0);
+      if ((SECRET_NAME.test(k) && v.length >= 8) || looksRandom(v)) out.push(v);
+    }
+  }
+  // opaque tokens in the path, e.g. https://host/u/3f9a.../sse
+  for (const seg of u.pathname.split('/')) {
+    const x = clean(safeDecode(seg));
+    if (looksRandom(x)) out.push(x);
+  }
+  return out;
+}
+
 function urlHasSecret(lit) {
-  let u;
   try {
-    u = new URL(lit);
+    return urlFindings(new URL(lit)).length > 0;
   } catch {
     return false;
   }
-  if (u.password) return true;
-  if (u.username && looksRandom(decodeURIComponent(u.username))) return true;
-  for (const [k, v] of u.searchParams) {
-    if ((SECRET_NAME.test(k) && v.length >= 8) || looksRandom(v)) return true;
-  }
-  // #access_token=... in the fragment
-  for (const [k, v] of new URLSearchParams(u.hash.replace(/^#/, ''))) {
-    if ((SECRET_NAME.test(k) && v.length >= 8) || looksRandom(v)) return true;
-  }
-  // opaque tokens in the path, e.g. https://host/u/3f9a.../sse
-  return u.pathname.split('/').some((seg) => looksRandom(safeDecode(seg)));
 }
 
 function safeDecode(s) {
@@ -70,33 +85,62 @@ function safeDecode(s) {
   }
 }
 
-// a reference of any flavour followed by a path, query or fragment
+// a reference of any flavour: ${VAR}, ${VAR:-x}, ${env:VAR}, ${input:id}, {env:VAR}
 const REF_ANY = /\$\{[^}]*\}|\{env:[^}]*\}/g;
-const REF_THEN_URL = /(?:\$\{[^}]*\}|\{env:[^}]*\})[/?#]/;
-const PLACEHOLDER = 'https://placeholder.invalid/';
+const REF_ONE = /\$\{[^}]*\}|\{env:[^}]*\}/;
+// stands in for a reference while a URL is parsed (a host name, user name or path piece)
+const REF_PH = 'mcpsyncref';
 
-/** The literal rest of "${BASE}/path?query" as a URL on a dummy host. */
-function placeholderUrl(lit) {
+/**
+ * A URL that uses references, parsed with each reference swapped for a
+ * placeholder: https://${HOST}:8443/x?token=..., https://${USER}:pw@${HOST}/,
+ * ${BASE}/sse?token=... (no scheme: the reference is the scheme and host).
+ * null if the value isn't such a URL.
+ */
+function refUrl(value) {
+  const v = value.trim();
+  if (!REF_ONE.test(v)) return null;
+  // a port that's a reference: :${PORT}/ -> :1/
+  let s = v.replace(new RegExp(`:(?:${REF_ONE.source})(?=[/?#]|$)`, 'g'), ':1').replace(REF_ANY, REF_PH).replace(new RegExp(`(?:${REF_PH})+`, 'g'), REF_PH);
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    if (!new RegExp(`^${REF_PH}[/?#:@]`).test(s)) return null;
+    s = 'https://' + s;
+  }
   try {
-    return new URL(lit.replace(/^\/+/, '/'), PLACEHOLDER).href;
+    return new URL(s);
   } catch {
-    return '';
+    return null;
   }
 }
 
-/** Query / fragment values under secret-ish names, e.g. ?token=abc12345 -> abc12345. */
-function urlSecretParams(lit) {
-  let u;
-  try {
-    u = /^[a-z][a-z0-9+.-]*:\/\//i.test(lit) ? new URL(lit) : new URL(lit.replace(/^\/+/, '/'), PLACEHOLDER);
-  } catch {
-    return [];
-  }
+/** The literal secret values in a URL-ish string, with or without references. */
+function urlSecretValues(value) {
   const out = [];
-  for (const params of [u.searchParams, new URLSearchParams(u.hash.replace(/^#/, ''))]) {
-    for (const [k, v] of params) if (v.length >= 8 && (SECRET_NAME.test(k) || looksRandom(v))) out.push(v);
+  const ru = refUrl(value);
+  if (ru) out.push(...urlFindings(ru));
+  const lit = literalText(value).replace(REF_ANY, '').trim();
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(lit)) {
+    try {
+      out.push(...urlFindings(new URL(lit)));
+    } catch {
+      /* not a URL */
+    }
   }
-  if (u.password) out.push(safeDecode(u.password));
+  return out.filter((x) => x.length >= 6);
+}
+
+/**
+ * Literal tokens right next to a reference: "${ORG}-abc12345xyz99". Only
+ * meaningful under a secret-ish name; words, paths and VAR_NAMES don't count.
+ */
+function tokensNextToRefs(value) {
+  const out = [];
+  for (const part of value.split(REF_ANY)) {
+    for (const piece of part.split(/[\s:=,;]+/)) {
+      const t = piece.replace(/^[-_.]+|[-_.]+$/g, '');
+      if (t.length >= 8 && /[0-9]/.test(t) && /[A-Za-z]/.test(t) && !/[/\\]/.test(t) && !/^[A-Z][A-Z0-9]*(_[A-Z0-9]+)+$/.test(t)) out.push(t);
+    }
+  }
   return out;
 }
 
@@ -156,9 +200,10 @@ export function looksLikeSecret(value, key) {
     if (blobPairs(lit).some(([k, v]) => looksLikeSecret(v, k))) return true;
     if (blobTokens(lit).length) return true;
   }
+  // https://${HOST}:8443/sse?token=..., ${MCP_BASE}/sse?token=..., https://${USER}:pw@${HOST}/
+  const ru = refUrl(value);
+  if (ru && urlFindings(ru).length) return true;
   if (/^[a-z][a-z0-9+.-]*:\/\//i.test(lit)) return urlHasSecret(lit);
-  // ${MCP_BASE}/sse?token=...: the scheme and host are a reference, the rest is literal
-  if (REF_THEN_URL.test(value) && urlHasSecret(placeholderUrl(lit))) return true;
   // "Name: value" header strings, e.g. mcp-remote's --header "X-Api-Key: abc..."
   const header = /^([A-Za-z][A-Za-z0-9_-]+)\s*:\s*(\S.*)$/.exec(lit);
   if (header && lit === value.trim()) return looksLikeSecret(header[2], header[1]);
@@ -167,6 +212,8 @@ export function looksLikeSecret(value, key) {
   if (/^[\w.-]+(\/[\w.-]+)+$/.test(lit) && /\.[A-Za-z0-9]{1,5}$/.test(lit)) return false;
   // whole value is literal and the name says secret
   const wholeLiteral = lit === value.trim();
+  // X-Api-Key: ${ORG}-abc12345xyz99: part reference, part literal token
+  if (key && SECRET_NAME.test(key) && !NOT_SECRET_NAME.test(key) && !wholeLiteral && tokensNextToRefs(value).length) return true;
   if (key && SECRET_NAME.test(key) && !NOT_SECRET_NAME.test(key) && wholeLiteral) {
     if (/^(true|false|\d+)$/i.test(lit)) return false;
     // the name of an env var (Codex bearer_token_env_var = "GITHUB_TOKEN"), not its value
@@ -239,7 +286,8 @@ export function secretFragments(obj, depth = 0) {
     }
     if (h.key && looksLikeSecret(v, h.key) && !/\s/.test(v)) out.add(v);
     const lit = literalText(v).replace(REF_ANY, '').trim();
-    for (const p of urlSecretParams(lit)) out.add(p);
+    for (const p of urlSecretValues(v)) out.add(p);
+    if (h.key && SECRET_NAME.test(String(h.key))) for (const t of tokensNextToRefs(v)) out.add(t);
     // a JSON blob ('{"X-Api-Key":"..."}'): the diff shows it escaped, so mask the values inside it too
     if (/^\s*[[{]/.test(v) || /^[[{]/.test(lit)) {
       const parsed = parseBlob(v, lit);
@@ -274,8 +322,13 @@ export function maskForms(v) {
  * prefixes, and Bearer tokens.
  */
 export function maskLine(line) {
-  let out = line.replace(/("([^"\\]+)"\s*[:=]\s*|\b([A-Za-z0-9_.-]+)\s*=\s*)"((?:[^"\\]|\\.)*)"/g, (m, pre, jk, tk, v) =>
-    looksLikeSecret(v, jk ?? tk) ? `${pre}"***"` : m
+  // "key": "v" (JSON), key = "v", "key" = "v" and 'key' = "v" (TOML basic strings)
+  let out = line.replace(/("([^"\\]+)"\s*[:=]\s*|'([^']+)'\s*=\s*|\b([A-Za-z0-9_.-]+)\s*=\s*)"((?:[^"\\]|\\.)*)"/g, (m, pre, jk, sk, tk, v) =>
+    looksLikeSecret(v, jk ?? sk ?? tk) ? `${pre}"***"` : m
+  );
+  // the same with TOML literal strings: key = 'v' (no escapes inside)
+  out = out.replace(/("([^"\\]+)"\s*=\s*|'([^']+)'\s*=\s*|\b([A-Za-z0-9_.-]+)\s*=\s*)'([^']*)'/g, (m, pre, jk, sk, tk, v) =>
+    looksLikeSecret(v, jk ?? sk ?? tk) ? `${pre}'***'` : m
   );
   for (const re of TOKEN_PATTERNS) out = out.replace(new RegExp(re.source, 'g'), '***');
   out = out.replace(/\b(bearer|token|basic)(\s+)([^\s$"'*]{12,})/gi, '$1$2***');

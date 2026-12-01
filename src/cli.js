@@ -258,11 +258,24 @@ function runSync(opts, ctx, ui, statusOnly) {
   }
   // each value in every form it can appear in a diff (a JSON blob in "args" shows up escaped)
   const masks = [...new Set([...plan.redact].flatMap(maskForms))].sort((a, b) => b.length - a.length);
-  const redact = (text) => {
+  const maskText = (text) => {
     let t = text;
     for (const v of masks) t = t.split(v).join('***');
-    return t.split('\n').map(maskLine).join('\n');
+    return t;
   };
+  const redact = (text) =>
+    maskText(text)
+      .split('\n')
+      .map((line) => {
+        const masked = maskLine(line);
+        // a value written with \u escapes ("\u0067hp_...") only matches once decoded;
+        // if decoding reveals something to mask, show the decoded, masked line
+        if (!/\\u[0-9a-fA-F]{4}/.test(line)) return masked;
+        const decoded = decodeUnicodeEscapes(line);
+        const dm = maskLine(maskText(decoded));
+        return dm !== decoded ? dm : masked;
+      })
+      .join('\n');
   for (const p of pending) {
     out('');
     out(c('1', `--- ${display(p.file, ctx, cfg.projectDir)} (${p.client.name})${p.status === 'create' ? ' new file' : ''}`));
@@ -403,9 +416,18 @@ function runRestore(opts, ctx, ui) {
   // a file that changed after mcp-sync wrote it (Claude Code rewrites ~/.claude.json
   // all the time) would lose those changes, so it's skipped unless --force
   const plan = last.entries.map((e) => {
-    const now = readOrNull(e.file);
+    // the symlink rule first: a loop can't even be read
+    const rule = restoreRule(e, ctx);
+    if (rule.refused) return { ...e, ...rule, changed: false, gone: false };
+    let now;
+    try {
+      now = readOrNull(e.file);
+    } catch (x) {
+      const why = x.code === 'EISDIR' ? 'is now a folder, not a file' : `can't be read (${x.code ?? x.message})`;
+      return { ...e, ...rule, refused: why, changed: false, gone: false };
+    }
     const changed = e.afterHash !== undefined && now !== null && hash(now) !== e.afterHash;
-    return { ...e, changed, gone: now === null, ...restoreRule(e, ctx) };
+    return { ...e, changed, gone: now === null, ...rule };
   });
   for (const e of plan) {
     const what = e.refused ? 'skip   ' : e.existed ? 'restore' : 'remove ';
@@ -448,7 +470,7 @@ function runRestore(opts, ctx, ui) {
   markBackup(last, 'restored');
   if (refused) {
     err(
-      `Restored, except ${refused} file${refused === 1 ? '' : 's'} that ${refused === 1 ? 'is' : 'are'} now a symlink mcp-sync won't follow (see above). ` +
+      `Restored, except ${refused} file${refused === 1 ? '' : 's'} that mcp-sync won't touch any more (see above). ` +
         `The backup copies are in ${display(last.dir + '-restored', ctx)}.`
     );
     return 1;
@@ -478,4 +500,12 @@ function restoreRule(e, ctx) {
   // no record of where it was written (an older backup): at least never remove through a link
   if (!e.real && !e.existed && rule.via) return { refused: 'is now a symlink, and mcp-sync only removes files it created', via: rule.via };
   return { via: rule.via };
+}
+
+/** "\u0067hp_" -> "ghp_", leaving escaped quotes, backslashes and control characters as they are. */
+function decodeUnicodeEscapes(line) {
+  return line.replace(/\\u([0-9a-fA-F]{4})/g, (m, h) => {
+    const c = parseInt(h, 16);
+    return c < 0x20 || c === 0x22 || c === 0x5c || (c >= 0x7f && c < 0xa0) ? m : String.fromCharCode(c);
+  });
 }
