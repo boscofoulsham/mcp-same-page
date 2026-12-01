@@ -7,7 +7,8 @@
 //                   { httpUrl, headers } for Streamable HTTP
 //                   { url, headers }     for SSE
 //   - other keys (timeout, trust, includeTools, excludeTools, description...) are kept via `native`
-//   - string values in settings.json expand $VAR, ${VAR} and ${VAR:-default}
+//   - string values in settings.json expand $VAR, ${VAR} and ${VAR:-default} per the
+//     configuration reference; the MCP page only mentions expansion in `env`
 //   - settings.json holds many unrelated settings: only mcpServers.<name> entries are edited
 import path from 'node:path';
 import { renderValue, canonValue, pick, rest, exists } from './common.js';

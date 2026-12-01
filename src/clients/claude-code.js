@@ -26,6 +26,9 @@ export default {
   },
   detect: (ctx) => exists(path.join(ctx.home, '.claude.json')) || exists(path.join(ctx.home, '.claude')),
 
+  // the docs say an entry without "type" is stdio, so don't rewrite it just to add one
+  normalizeCurrent: (n) => (n && n.command && n.type === undefined ? { type: 'stdio', ...n } : n),
+
   toNative(s, ctx) {
     warnDropped(s, ['cwd'], 'Claude Code', ctx);
     const r = (v, f) => renderValue(v, 'posix', ctx, f);

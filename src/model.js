@@ -50,6 +50,9 @@ export function normalizeServer(name, def, where = `servers.${name}`) {
   if (!['stdio', 'http', 'sse'].includes(type)) {
     throw new ConfigError(`${where}: needs either "command" (stdio) or "url" (http/sse); type must be stdio, http or sse`);
   }
+  if (def.enabled !== undefined && typeof def.enabled !== 'boolean') {
+    throw new ConfigError(`${where}.enabled must be true or false (without quotes)`);
+  }
   const s = { type, enabled: def.enabled !== false };
   if (type === 'stdio') {
     if (typeof def.command !== 'string' || !def.command) throw new ConfigError(`${where}: stdio server needs a "command"`);

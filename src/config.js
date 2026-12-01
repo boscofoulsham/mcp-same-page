@@ -52,6 +52,9 @@ export function loadConfig(file, ctx) {
   const servers = doc.servers ?? {};
   if (!isPlainObject(servers)) throw new ConfigError(`${file}: servers must be a map of name -> server`);
   for (const [name, def] of Object.entries(servers)) {
+    if (!name.trim() || ['__proto__', 'constructor', 'prototype'].includes(name)) {
+      throw new ConfigError(`${file}: "${name}" can't be used as a server name`);
+    }
     if (!isPlainObject(def)) throw new ConfigError(`${file}: servers.${name} must be a map`);
     for (const id of Object.keys(def.overrides ?? {})) {
       if (!getClient(id)) throw new ConfigError(`${file}: servers.${name}.overrides: unknown client "${id}"`);

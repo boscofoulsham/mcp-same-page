@@ -1,6 +1,6 @@
 // Codex (CLI, IDE extension and desktop app share this file)
-// Docs: https://developers.openai.com/codex/mcp
-//       https://developers.openai.com/codex/config-basic
+// Docs: https://learn.chatgpt.com/docs/extend/mcp   (developers.openai.com/codex/mcp redirects here)
+//       https://learn.chatgpt.com/docs/config-file/config-basic
 //   - user scope:    $CODEX_HOME/config.toml (default ~/.codex/config.toml)
 //   - project scope: .codex/config.toml (loaded for trusted projects only)
 //   - one [mcp_servers.<name>] table per server
@@ -25,7 +25,7 @@ function codexHome(ctx) {
 export default {
   id: 'codex',
   name: 'Codex',
-  docs: 'https://developers.openai.com/codex/mcp',
+  docs: 'https://learn.chatgpt.com/docs/extend/mcp',
   format: 'toml',
   container: ['mcp_servers'],
   refStyle: 'codex',
