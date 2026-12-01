@@ -178,10 +178,21 @@ test('json: container edits give the same text as whole-file edits, and a 10 MB 
   big.mcpServers = { a: { command: 'x' } };
   const text = JSON.stringify(big, null, 2);
   const sets = Array.from({ length: 20 }, (_, i) => [['mcpServers', `s${i}`], { command: `y${i}` }]);
-  const t0 = Date.now();
+  // Timed against one full parse of the same file in the same run, not a fixed number of
+  // seconds, so a slow or busy machine (load 26 on 2 cores failed a 5 s limit) slows both
+  // sides alike. The edit takes about 4-5 parses; the old whole-file editor, which
+  // re-scanned the file once per server, took about 56. 30 sits well between the two.
+  const parseMs = () => {
+    const t = performance.now();
+    parseJson(text, 'x');
+    return performance.now() - t;
+  };
+  const before = parseMs();
+  const t0 = performance.now();
   const out = editJson(text, sets, [['mcpServers', 'a']]);
-  const ms = Date.now() - t0;
-  assert.ok(ms < 5000, `20 servers into a 10 MB file took ${ms} ms`);
+  const ms = performance.now() - t0;
+  const base = Math.max(before, parseMs());
+  assert.ok(ms < 30 * base, `20 servers into a 10 MB file took ${ms.toFixed(0)} ms, ${(ms / base).toFixed(1)}x one parse (${base.toFixed(0)} ms); limit 30x`);
   const doc = parseJson(out, 'x');
   assert.equal(Object.keys(doc.projects).length, 35000);
   assert.deepEqual(Object.keys(doc.mcpServers), sets.map(([p]) => p[1]));

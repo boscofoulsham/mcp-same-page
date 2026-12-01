@@ -113,7 +113,7 @@ test('fixes3 M3: the restore dry run names the refused file and why, and --yes e
   assert.match(dry.out, /skip\s+\.mcp\.json\s+\(refused: it is a symlink to .*outside the project/);
   const r = run(sb, ['restore', '--yes', '--force']);
   assert.equal(r.code, 1, r.out);
-  assert.match(r.out, /won't follow/);
+  assert.match(r.out, /won't touch/);
   assert.equal(fs.readFileSync(outside, 'utf8'), '{ "mine": true }\n');
   assert.ok(fs.lstatSync(path.join(sb.project, '.mcp.json')).isSymbolicLink(), 'the link itself is left alone');
 });

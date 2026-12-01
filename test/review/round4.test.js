@@ -5,8 +5,8 @@
 // change sequences on JSONC with comments, trailing commas, CRLF, tabs, BOM and
 // minified files).
 //
-// Tests marked `todo` encode OPEN round-4 findings (see mcp-sync.review4.md).
-// They are expected to fail until fixed; drop the todo option when the fix lands.
+// The 10 tests that were marked `todo` encoded the round-4 findings (see
+// mcp-sync.review4.md). The fixes have landed, so they now run as normal tests.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -62,7 +62,7 @@ test('r4 secrets: a token after a ${VAR} host is caught in every reference synta
   }
 });
 
-test('r4 secrets: a token after a ${HOST}:port is caught (scheme://${HOST}:8443/...?token=)', { todo: 'R4-M1 open' }, () => {
+test('r4 secrets: a token after a ${HOST}:port is caught (scheme://${HOST}:8443/...?token=)', () => {
   for (const url of [
     `https://\${HOST}:8443/sse?token=${T}`,
     `https://\${HOST}:\${PORT}/sse?token=${T}`,
@@ -73,11 +73,11 @@ test('r4 secrets: a token after a ${HOST}:port is caught (scheme://${HOST}:8443/
   }
 });
 
-test('r4 secrets: a literal password before a ${HOST} is caught (https://${USER}:pw@${HOST}/)', { todo: 'R4-M1 open' }, () => {
+test('r4 secrets: a literal password before a ${HOST} is caught (https://${USER}:pw@${HOST}/)', () => {
   assert.equal(looksLikeSecret('https://${USER}:hunter2hunter2@${HOST}/x', 'url'), true);
 });
 
-test('r4 secrets: project scope refuses a ${HOST}:port URL with a token and writes nothing', { todo: 'R4-M1 open' }, () => {
+test('r4 secrets: project scope refuses a ${HOST}:port URL with a token and writes nothing', () => {
   const sb = sandbox();
   put(projYml(sb), `clients: [claude-code]\nservers:\n  s:\n    url: https://\${HOST}:8443/sse?token=${T}\n`);
   const r = run(sb, ['--yes']);
@@ -87,7 +87,7 @@ test('r4 secrets: project scope refuses a ${HOST}:port URL with a token and writ
   assert.ok(!r.out.includes(T), r.out);
 });
 
-test('r4 secrets: the user-scope dry run masks a ${HOST}:port token and a password before ${HOST}', { todo: 'R4-M1 open' }, async () => {
+test('r4 secrets: the user-scope dry run masks a ${HOST}:port token and a password before ${HOST}', async () => {
   const sb = sandbox();
   put(userYml(sb), `clients: [claude-code]\nservers:\n  s:\n    url: https://\${HOST}:8443/sse?token=${T}\n  p:\n    url: https://\${USER}:hunter2hunter2@\${HOST}/x\n`);
   const r = await runIn(sb, ['--user']);
@@ -96,7 +96,7 @@ test('r4 secrets: the user-scope dry run masks a ${HOST}:port token and a passwo
   assert.ok(!r.out.includes('hunter2hunter2'), r.out);
 });
 
-test('r4 secrets: a secret-named header with a ${PREFIX} before a literal token is caught', { todo: 'R4-L1 open' }, () => {
+test('r4 secrets: a secret-named header with a ${PREFIX} before a literal token is caught', () => {
   assert.equal(looksLikeSecret(`\${ORG}-${T}99`, 'X-Api-Key'), true);
 });
 
@@ -145,7 +145,7 @@ test('r4 mask: status and the project-scope refusal never print the value', () =
   }
 });
 
-test('r4 mask: a secret in a Codex TOML literal string (single quotes) next to the change is masked', { todo: 'R4-M2 open' }, async () => {
+test('r4 mask: a secret in a Codex TOML literal string (single quotes) next to the change is masked', async () => {
   // new servers are appended at the end of config.toml, so its last lines are diff context
   const sb = sandbox();
   put(userYml(sb), 'clients: [codex]\nservers:\n  n:\n    command: npx\n');
@@ -165,7 +165,7 @@ test('r4 mask: the double-quoted twin of the R4-M2 lines is masked (control)', a
   assert.match(r.out, /X-Api-Key = "\*\*\*"/);
 });
 
-test('r4 mask: a \\u-escaped token in an existing client file is masked when --prune removes it', { todo: 'R4-L2 open' }, async () => {
+test('r4 mask: a \\u-escaped token in an existing client file is masked when --prune removes it', async () => {
   const sb = sandbox();
   put(userYml(sb), 'clients: [claude-code]\nservers: {}\n');
   put(path.join(sb.home, '.claude.json'), '{"mcpServers": {"old": {"command":"x","args": ["--token", "\\u0067hp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"]}}}\n');
@@ -290,7 +290,7 @@ test('r4 restore: a project file replaced by a HARD link to ~/.claude.json leave
   assert.equal(fs.readFileSync(victim, 'utf8'), '{"precious":1}\n');
 });
 
-test('r4 restore: a symlink loop or a folder in place of the file gives a clean error, not a stack trace', { todo: 'R4-L3 open' }, () => {
+test('r4 restore: a symlink loop or a folder in place of the file gives a clean error, not a stack trace', () => {
   for (const shape of ['loop', 'dir']) {
     const sb = sandbox();
     put(projYml(sb), CC);
@@ -352,7 +352,7 @@ test('r4 JSONC removal: a minified file with comments keeps all data and stays o
   }
 });
 
-test('r4 JSONC removal: a comment written above a server in a minified file survives an add followed by a remove', { todo: 'R4-L4 open' }, () => {
+test('r4 JSONC removal: a comment written above a server in a minified file survives an add followed by a remove', () => {
   let t = '{"mcpServers":{/*about a*/"a":{"command":"x"},/*about b*/"b":{"command":"y"}},"other":1}\n';
   t = editJson(t, [[['mcpServers', 'c'], { command: 'z' }]], [], {}, 'f.json'); // reflows the container
   t = editJson(t, [], [['mcpServers', 'a']], {}, 'f.json'); // takes "/*about b*/" with it
@@ -515,7 +515,7 @@ test('r4 fuzz: 10k+ chained add/remove/change edits on JSONC files parse, keep e
   assert.deepEqual(fails, []);
 });
 
-test('r4 fuzz: files that start minified also keep every comment over chained edits', { todo: 'R4-L4 open' }, () => {
+test('r4 fuzz: files that start minified also keep every comment over chained edits', () => {
   const fails = [];
   for (let seed = 1; seed <= 320; seed++) fails.push(...fsequence(seed, 20).fails);
   assert.deepEqual(fails, []);
