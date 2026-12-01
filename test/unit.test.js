@@ -142,3 +142,18 @@ test('diff: shows only changed lines with context', () => {
   const d = unifiedDiff(a, b, { context: 1 });
   assert.equal(d, '@@ -4,3 +4,3 @@\n d\n-e\n+E\n f');
 });
+
+test('toml: removing a server keeps the banner comment that follows it', () => {
+  const src = '[mcp_servers.a]\ncommand = "x"\n\n# ==== Profiles ====\n\n[profiles.fast]\nmodel = "m"\n';
+  const out = editToml(src, {}, ['a']);
+  assert.match(out, /# ==== Profiles ====/);
+  assert.doesNotMatch(out, /mcp_servers/);
+});
+
+test('secrets: defaults, header strings and URL pieces are scanned', () => {
+  assert.ok(looksLikeSecret('Bearer ${T:-ghp_abcdefghijklmnopqrstuvwxyz0123}', 'Authorization'));
+  assert.ok(looksLikeSecret('X-Api-Key: 9f8e7d6c5b4a39281706f5e4d3c2b1a0'));
+  assert.ok(looksLikeSecret('https://h/u/3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c/sse'));
+  assert.ok(!looksLikeSecret('Content-Type: application/json'));
+  assert.ok(!looksLikeSecret('${API_BASE_URL:-https://api.example.com}/mcp'));
+});

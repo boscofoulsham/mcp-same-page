@@ -323,3 +323,62 @@ test('e2e: helpful errors for a missing or broken mcp.yml', () => {
   assert.match(typo.out, /unknown key "comand"/);
   assert.equal(run(sb, ['--bogus']).code, 2);
 });
+
+// --- review follow-ups ---------------------------------------------------------
+
+test('e2e: restore writes through a symlink instead of replacing it', () => {
+  const sb = sandbox();
+  const real = path.join(sb.home, 'dotfiles', 'claude.json');
+  put(real, '{\n  "mcpServers": {}\n}\n');
+  fs.symlinkSync(real, path.join(sb.home, '.claude.json'));
+  put(path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
+  assert.equal(run(sb, ['--user', '--yes']).code, 0);
+  assert.equal(run(sb, ['restore', '--yes']).code, 0);
+  assert.ok(fs.lstatSync(path.join(sb.home, '.claude.json')).isSymbolicLink());
+  assert.equal(fs.readFileSync(real, 'utf8'), '{\n  "mcpServers": {}\n}\n');
+});
+
+test('e2e: restore skips files changed since the write unless --force', () => {
+  const sb = projectWithClients();
+  const gem = projectPath(sb, 'gemini');
+  const original = fs.readFileSync(gem, 'utf8');
+  assert.equal(run(sb, ['--yes']).code, 0);
+  fs.appendFileSync(gem, '\n');
+  const r = run(sb, ['restore', '--yes']);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /changed since mcp-sync wrote it; skipped/);
+  assert.notEqual(fs.readFileSync(gem, 'utf8'), original);
+  assert.ok(!fs.existsSync(path.join(sb.project, '.cursor')), 'folders mcp-sync created are removed again');
+});
+
+test('e2e: restore --force puts back a file that changed since', () => {
+  const sb = projectWithClients();
+  const gem = projectPath(sb, 'gemini');
+  const original = fs.readFileSync(gem, 'utf8');
+  assert.equal(run(sb, ['--yes']).code, 0);
+  fs.appendFileSync(gem, '\n');
+  assert.equal(run(sb, ['restore', '--yes', '--force']).code, 0);
+  assert.equal(fs.readFileSync(gem, 'utf8'), original);
+});
+
+test('e2e: a hand-added key in a client entry is called out before it is dropped', () => {
+  const sb = sandbox();
+  put(path.join(sb.project, '.mcp.json'), '{ "mcpServers": { "fs": { "command": "old", "timeout": 5 } } }\n');
+  put(path.join(sb.project, 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
+  assert.match(run(sb, []).out, /fs: drops timeout \(not in mcp\.yml; keep them with overrides\.claude-code\.native\)/);
+});
+
+test('e2e: an entry without "type" in .mcp.json counts as stdio (no rewrite after import)', () => {
+  const sb = sandbox();
+  put(path.join(sb.project, '.mcp.json'), '{ "mcpServers": { "fs": { "command": "npx", "args": ["-y", "x"] } } }\n');
+  assert.equal(run(sb, ['import', '--from', 'claude-code']).code, 0);
+  assert.equal(run(sb, ['status', '--only', 'claude-code']).code, 0);
+});
+
+test('e2e: enabled must be a real boolean', () => {
+  const sb = sandbox();
+  put(path.join(sb.project, 'mcp.yml'), 'clients: [cursor]\nservers:\n  fs:\n    command: npx\n    enabled: "false"\n');
+  const r = run(sb, []);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /enabled must be true or false/);
+});
