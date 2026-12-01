@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { parseRefs, renderRefs, toCanonical, RefError } from '../src/refs.js';
-import { looksLikeSecret, findSecrets } from '../src/secrets.js';
+import { looksLikeSecret, findSecrets, maskLine } from '../src/secrets.js';
 import { editToml, parseToml } from '../src/tomlfile.js';
 import { editJson, parseJson } from '../src/jsonfile.js';
 import { normalizeServer, serverForClient, ConfigError } from '../src/model.js';
@@ -156,4 +156,53 @@ test('secrets: defaults, header strings and URL pieces are scanned', () => {
   assert.ok(looksLikeSecret('https://h/u/3f9a8b7c6d5e4f3a2b1c0d9e8f7a6b5c/sse'));
   assert.ok(!looksLikeSecret('Content-Type: application/json'));
   assert.ok(!looksLikeSecret('${API_BASE_URL:-https://api.example.com}/mcp'));
+});
+
+test('json: the re-parse check refuses an edit that lands somewhere the client will not read', () => {
+  // two "mcpServers" keys: jsonc-parser would edit the first, but parsers (and the
+  // client) read the last, so the result doesn't match the request and is refused
+  const text = '{\n  "mcpServers": {},\n  "mcpServers": { "a": { "command": "x" } }\n}\n';
+  assert.throws(() => editJson(text, [[['mcpServers', 'b'], { command: 'y' }]], [], {}, 'dup.json'), /dup\.json: the edit didn't produce the expected result.*Nothing was written/);
+});
+
+test('json: removing next to a trailing comma keeps the comment on the sibling line', () => {
+  const text = '{\n  "mcpServers": {\n    "a": { "command": "x" },\n    "b": {}, // note\n  }\n}\n';
+  const out = editJson(text, [], [['mcpServers', 'a']]);
+  assert.match(out, /"b": \{\}, \/\/ note/);
+  assert.deepEqual(parseJson(out, 'x'), { mcpServers: { b: {} } });
+});
+
+test('json: container edits give the same text as whole-file edits, and a 10 MB file is quick', () => {
+  const big = { numStartups: 7, projects: {} };
+  for (let i = 0; i < 35000; i++) big.projects[`/work/p${i}`] = { history: ['x'.repeat(200)], allowedTools: [] };
+  big.mcpServers = { a: { command: 'x' } };
+  const text = JSON.stringify(big, null, 2);
+  const sets = Array.from({ length: 20 }, (_, i) => [['mcpServers', `s${i}`], { command: `y${i}` }]);
+  const t0 = Date.now();
+  const out = editJson(text, sets, [['mcpServers', 'a']]);
+  const ms = Date.now() - t0;
+  assert.ok(ms < 5000, `20 servers into a 10 MB file took ${ms} ms`);
+  const doc = parseJson(out, 'x');
+  assert.equal(Object.keys(doc.projects).length, 35000);
+  assert.deepEqual(Object.keys(doc.mcpServers), sets.map(([p]) => p[1]));
+});
+
+test('json: a server container that is not an object is refused, not replaced', () => {
+  assert.throws(() => editJson('{ "mcpServers": [1] }', [[['mcpServers', 'a'], { command: 'x' }]], []), /should be an object/);
+});
+
+test('secrets: JSON header blobs, env var names and file paths', () => {
+  assert.ok(looksLikeSecret('{"Authorization": "Bearer 9f8e7d6c5b4a39281706f5e4d3c2b1a0"}', 'MCP_HEADERS'));
+  assert.ok(!looksLikeSecret('{"Content-Type": "application/json"}', 'MCP_HEADERS'));
+  assert.ok(!looksLikeSecret('GITHUB_TOKEN', 'bearer_token_env_var'));
+  assert.ok(!looksLikeSecret('certs/server.key', 'TLS_KEY'));
+  assert.ok(!looksLikeSecret('tenant_id_v2', 'PARTITION_KEY'));
+  assert.ok(looksLikeSecret('https://x.example.com/cb#access_token=abcdef123456'));
+});
+
+test('secrets: maskLine hides values in JSON and TOML diff lines, nothing else', () => {
+  assert.equal(maskLine('   "primaryApiKey": "sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123",'), '   "primaryApiKey": "***",');
+  assert.equal(maskLine('+http_headers = { "X-Key" = "9f8e7d6c5b4a39281706f5e4d3c2b1a0" }'), '+http_headers = { "X-Key" = "***" }');
+  assert.equal(maskLine('+bearer_token_env_var = "GITHUB_TOKEN"'), '+bearer_token_env_var = "GITHUB_TOKEN"');
+  assert.equal(maskLine('+    "Authorization": "Bearer ${GITHUB_TOKEN}"'), '+    "Authorization": "Bearer ${GITHUB_TOKEN}"');
 });

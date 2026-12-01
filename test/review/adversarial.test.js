@@ -474,7 +474,9 @@ test('review: if writing the 2nd file fails, mcp-sync reports it cleanly and say
   assert.equal(threw, null, `main() threw (the CLI prints a raw stack trace): ${threw?.message}`);
   assert.notEqual(r.code, 0);
   assert.match(r.out, /restore/, 'should point at `mcp-sync restore` for the file already written');
-  const leftovers = fs.readdirSync(path.join(sb.project, '.gemini')).filter((f) => f.endsWith('.tmp'));
+  // round 2 (R2-L2): the empty .gemini/ mcp-sync created is now removed too
+  const gdir = path.join(sb.project, '.gemini');
+  const leftovers = fs.existsSync(gdir) ? fs.readdirSync(gdir).filter((f) => f.endsWith('.tmp')) : [];
   assert.deepEqual(leftovers, [], 'temp file left next to the config');
 });
 

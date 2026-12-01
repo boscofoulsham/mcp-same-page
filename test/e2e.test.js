@@ -382,3 +382,59 @@ test('e2e: enabled must be a real boolean', () => {
   assert.equal(r.code, 1);
   assert.match(r.out, /enabled must be true or false/);
 });
+
+test('e2e: a project symlink that stays inside the project is written through and shown', () => {
+  const sb = sandbox();
+  put(path.join(sb.project, 'shared', 'mcp.json'), '{\n  "mcpServers": {}\n}\n');
+  fs.symlinkSync(path.join('shared', 'mcp.json'), path.join(sb.project, '.mcp.json'));
+  put(path.join(sb.project, 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
+  const r = run(sb, ['--yes']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(r.out, /\(via symlink -> shared\/mcp\.json\)/);
+  assert.ok(fs.lstatSync(path.join(sb.project, '.mcp.json')).isSymbolicLink());
+  assert.match(fs.readFileSync(path.join(sb.project, 'shared', 'mcp.json'), 'utf8'), /"fs"/);
+});
+
+test('e2e: project files under a symlinked folder that leaves the project are refused', () => {
+  const sb = sandbox();
+  const outside = path.join(sb.root, 'outside');
+  fs.mkdirSync(outside);
+  fs.symlinkSync(outside, path.join(sb.project, '.gemini'));
+  put(path.join(sb.project, 'mcp.yml'), 'clients: [gemini, claude-code]\nservers:\n  fs:\n    command: npx\n');
+  const r = run(sb, ['--yes']);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /outside the project; mcp-sync won't write through it/);
+  assert.deepEqual(fs.readdirSync(outside), []);
+  assert.ok(!fs.existsSync(path.join(sb.project, '.mcp.json')), 'nothing else written either');
+});
+
+test('e2e: a dangling project symlink is refused, nothing is created at its target', () => {
+  const sb = sandbox();
+  const target = path.join(sb.project, 'not-there.json');
+  fs.symlinkSync(target, path.join(sb.project, '.mcp.json'));
+  put(path.join(sb.project, 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
+  const r = run(sb, ['--yes']);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /broken symlink/);
+  assert.ok(!fs.existsSync(target));
+});
+
+test('e2e: user scope keeps writing through symlinks that leave the folder (dotfiles)', () => {
+  const sb = sandbox();
+  const real = path.join(sb.root, 'dotfiles', 'gemini-settings.json');
+  put(real, '{}\n');
+  fs.mkdirSync(path.join(sb.home, '.gemini'));
+  fs.symlinkSync(real, path.join(sb.home, '.gemini', 'settings.json'));
+  put(path.join(sb.home, '.config', 'mcp-sync', 'mcp.yml'), 'clients: [gemini]\nservers:\n  fs:\n    command: npx\n');
+  const r = run(sb, ['--user', '--yes']);
+  assert.equal(r.code, 0, r.out);
+  assert.match(fs.readFileSync(real, 'utf8'), /"fs"/);
+});
+
+test('e2e: config mistakes are reported without a misleading client table', () => {
+  const sb = sandbox();
+  put(path.join(sb.project, 'mcp.yml'), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n    enabled: "false"\n');
+  const r = run(sb, []);
+  assert.equal(r.code, 1);
+  assert.doesNotMatch(r.out, /in sync/);
+});

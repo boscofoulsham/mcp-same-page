@@ -241,7 +241,7 @@ test('r2 H5: restore through a symlink puts the old text back in the target and 
   assert.equal(fs.readFileSync(real, 'utf8'), orig);
 });
 
-test('r2 H5 (new): a project-scope symlink pointing outside the project is not silently written through', { todo: 'R2-M1 open: project symlink escapes the project (remove todo once fixed)' }, () => {
+test('r2 H5 (new): a project-scope symlink pointing outside the project is not silently written through', () => {
   // A cloned repo ships mcp.yml (meant to be committed) plus .gemini/settings.json as a
   // symlink to a path outside the project. The dry run and "wrote" lines show the
   // project path, but the write lands outside it.
@@ -256,7 +256,7 @@ test('r2 H5 (new): a project-scope symlink pointing outside the project is not s
   assert.ok(!changed || r.out.includes(outside) || /outside|symlink/i.test(r.out), `wrote outside the project without saying so:\n${r.out}`);
 });
 
-test('r2 H5 (new): a dangling project-scope symlink does not create a file outside the project unannounced', { todo: 'R2-M1 open: project symlink escapes the project (remove todo once fixed)' }, () => {
+test('r2 H5 (new): a dangling project-scope symlink does not create a file outside the project unannounced', () => {
   const sb = sandbox();
   const outside = path.join(sb.root, 'elsewhere', 'created-by-mcp-sync.json');
   fs.symlinkSync(outside, path.join(sb.project, '.mcp.json'));
@@ -515,7 +515,7 @@ test('r2 L4: a new project file (no resolved values) is created with the normal 
 // M7: failures part-way
 // ---------------------------------------------------------------------------
 
-test('r2 M7: a failure writing the 3rd file rolls back two earlier ones, through a symlink too', { todo: 'R2-L2 open: empty folder left after rollback (remove todo once fixed)' }, async () => {
+test('r2 M7: a failure writing the 3rd file rolls back two earlier ones, through a symlink too', async () => {
   const sb = sandbox();
   const real = path.join(sb.root, 'dot', 'mcp.json');
   const origText = '{\n  "mcpServers": {}\n}\n';
@@ -542,7 +542,7 @@ test('r2 M7: a failure writing the 3rd file rolls back two earlier ones, through
   assert.deepEqual(tmpFiles(sb.root), []);
 });
 
-test('r2 M7: an unwritable backup folder gives a clean error, not a stack trace, and nothing is written', { todo: 'R2-L3 open: stack trace when backup/restore I/O fails (remove todo once fixed)' }, async () => {
+test('r2 M7: an unwritable backup folder gives a clean error, not a stack trace, and nothing is written', async () => {
   const sb = sandbox();
   put(projYml(sb), 'clients: [claude-code]\nservers:\n  fs:\n    command: npx\n');
   // simulate ~/.mcp-sync being unwritable (chmod is ignored when tests run as root)
@@ -576,7 +576,7 @@ test('r2 L2: duplicate server keys where the server is being removed: every copy
   assert.ok(!out.includes('"a"'), out);
 });
 
-test('r2 L3: a server named like an Object.prototype method (toString) is reported as added, not changed', { todo: 'R2-L4 open: prototype-named servers (remove todo once fixed)' }, () => {
+test('r2 L3: a server named like an Object.prototype method (toString) is reported as added, not changed', () => {
   const sb = sandbox();
   put(path.join(sb.project, '.mcp.json'), '{\n  "mcpServers": {}\n}\n');
   put(projYml(sb), 'clients: [claude-code]\nservers:\n  toString:\n    command: npx\n');
@@ -613,7 +613,7 @@ test('r2 L1: a .mcp.json with a BOM round-trips through import and sync', () => 
 // New in round 2
 // ---------------------------------------------------------------------------
 
-test('r2 N2: a Bearer token inside a JSON-encoded header blob (args or env) is refused in project scope', { todo: 'R2-M2 open: JSON-quoted Bearer missed (remove todo once fixed)' }, () => {
+test('r2 N2: a Bearer token inside a JSON-encoded header blob (args or env) is refused in project scope', () => {
   const sb = sandbox();
   put(
     projYml(sb),
@@ -630,12 +630,12 @@ servers:
   assert.ok(!leaked, `secret written to .mcp.json:\n${r.out}`);
 });
 
-test('r2 N2: looksLikeSecret catches "Bearer" and header values after a quote', { todo: 'R2-M2 open: JSON-quoted Bearer missed (remove todo once fixed)' }, () => {
+test('r2 N2: looksLikeSecret catches "Bearer" and header values after a quote', () => {
   assert.equal(looksLikeSecret('{"Authorization":"Bearer 9f8e7d6c5b4a39281706f5e4d3c2b1a0"}', 'MCP_HEADERS'), true);
   assert.equal(looksLikeSecret('{"X-Api-Key":"9f8e7d6c5b4a39281706f5e4d3c2b1a0"}', 'MCP_HEADERS'), true);
 });
 
-test('r2 N3: a >1 MB ~/.claude.json does not print a primaryApiKey sitting next to mcpServers in the dry run', { todo: 'R2-L1 open: no masking for client files over 1 MB (remove todo once fixed)' }, () => {
+test('r2 N3: a >1 MB ~/.claude.json does not print a primaryApiKey sitting next to mcpServers in the dry run', () => {
   const sb = sandbox();
   const big = { numStartups: 7, projects: {} };
   for (let i = 0; i < 6000; i++) big.projects[`/work/p${i}`] = { history: ['x'.repeat(200)] };
@@ -646,4 +646,52 @@ test('r2 N3: a >1 MB ~/.claude.json does not print a primaryApiKey sitting next 
   const r = run(sb, ['--user']);
   assert.equal(r.code, 0);
   assert.ok(!r.out.includes('sk-ant-api03-abcdefghijklmnopqrstuvwxyz0123'), 'API key printed in diff context');
+});
+
+// ---------------------------------------------------------------------------
+// Builder additions after round 2
+// ---------------------------------------------------------------------------
+
+test('r2 L2 (builder): a failed 2nd write leaves no new empty folders behind', async () => {
+  const sb = sandbox();
+  put(projYml(sb), 'clients: [claude-code, gemini, cursor]\nservers:\n  fs:\n    command: npx\n');
+  const orig = fs.renameSync;
+  let n = 0;
+  fs.renameSync = (a, b) => {
+    if (String(a).endsWith('.tmp') && ++n === 2) throw Object.assign(new Error('ENOSPC: no space left on device'), { code: 'ENOSPC' });
+    return orig(a, b);
+  };
+  let r;
+  try {
+    r = await runIn(sb, ['--yes']);
+  } finally {
+    fs.renameSync = orig;
+  }
+  assert.equal(r.code, 1, r.out);
+  assert.deepEqual(fs.readdirSync(sb.project).sort(), ['mcp.yml']);
+});
+
+test('r2 L3 (builder): a disk error during restore stops cleanly and says what is left', async () => {
+  const sb = sandbox();
+  put(path.join(sb.project, '.mcp.json'), '{\n  "mcpServers": {}\n}\n');
+  put(projYml(sb), 'clients: [claude-code, gemini]\nservers:\n  fs:\n    command: npx\n');
+  assert.equal(run(sb, ['--yes']).code, 0);
+  const orig = fs.renameSync;
+  fs.renameSync = (a, b) => {
+    if (String(a).endsWith('.tmp')) throw Object.assign(new Error('EIO: i/o error'), { code: 'EIO' });
+    return orig(a, b);
+  };
+  let r;
+  let threw = null;
+  try {
+    r = await runIn(sb, ['restore', '--yes']);
+  } catch (e) {
+    threw = e;
+  } finally {
+    fs.renameSync = orig;
+  }
+  assert.equal(threw, null);
+  assert.equal(r.code, 1);
+  assert.match(r.out, /Restore stopped part-way.*Not yet: .*\.mcp\.json/s);
+  assert.match(r.out, /restore --yes` again/);
 });

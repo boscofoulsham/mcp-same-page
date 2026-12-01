@@ -14,7 +14,9 @@ export function fixture(rel) {
 
 /** A throwaway HOME plus a project folder inside it. */
 export function sandbox() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-sync-test-'));
+  // realpath: on macOS the temp folder is behind a symlink (/var -> /private/var), and a
+  // child process reports the real path as its cwd
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-sync-test-')));
   const home = path.join(root, 'home');
   const project = path.join(root, 'project');
   fs.mkdirSync(home, { recursive: true });
