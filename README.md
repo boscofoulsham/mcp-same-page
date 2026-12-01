@@ -110,6 +110,8 @@ servers:
     args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
 ```
 
+mcp-sync writes to the clients it finds installed on your machine. Add a `clients:` list (see below) to pick them yourself.
+
 For your user-level (global) configs instead of one project, add `--user`. That reads `~/.config/mcp-sync/mcp.yml` and writes files such as `~/.claude.json`, `~/.codex/config.toml` and Claude Desktop's config.
 
 ## Commands
@@ -118,12 +120,12 @@ For your user-level (global) configs instead of one project, add `--user`. That 
 | --- | --- |
 | `npx mcp-sync` | Dry run. Shows each client's status and a diff of every file it would change. |
 | `npx mcp-sync --yes` | Writes the changes. Every file is backed up first. |
-| `npx mcp-sync status` | One line per client. Exits 1 if anything is out of sync, so it works in CI. |
+| `npx mcp-sync status` | One line per client. Exits 1 if anything is out of sync. For CI, list `clients:` in `mcp.yml`, since a CI runner has no clients installed to detect. |
 | `npx mcp-sync import --from <client>` | Builds `mcp.yml` from a client's existing config. Doesn't touch the source file. |
 | `npx mcp-sync clients` | Supported clients, their file paths, and which ones are installed. |
-| `npx mcp-sync restore [--yes]` | Puts back the files from the last write. |
+| `npx mcp-sync restore [--yes]` | Puts back the files from the last write. A file that changed after mcp-sync wrote it (Claude Code rewrites `~/.claude.json` often) is skipped unless you add `--force`. |
 
-Options: `--only codex,cursor`, `--user`, `--scope project|user`, `--config <file>`, `--prune` (also remove servers that aren't in `mcp.yml`), `--allow-secrets`, `--no-color`.
+Options: `--only codex,cursor`, `--user`, `--scope project|user`, `--config <file>`, `--prune` (also remove servers that aren't in `mcp.yml`), `--allow-secrets`, `--force` (write read-only files), `--no-color`.
 
 ## mcp.yml
 
@@ -165,23 +167,25 @@ An override can change any field for one client (`env`, `args`, `url`...). `nati
 | `opencode` | `opencode.json(c)` | `~/.config/opencode/opencode.json` | stdio, http | `{env:VAR}` |
 | `zed` | – | `~/.config/zed/settings.json` | stdio, http | value from your env |
 
-Each writer cites the official doc it follows in a comment at the top of its file in `src/clients/`. Formats were checked against those docs in December 2026.
+Each writer cites the official doc it follows in a comment at the top of its file in `src/clients/`. Formats were checked against those docs in December 2026. (Codex's docs moved from developers.openai.com to learn.chatgpt.com in that time; the old links redirect.)
 
 ## How it works
 
 1. Reads `mcp.yml` and works out the server list for each client (applying `clients:` and `overrides`).
 2. Converts each server to the client's shape, translating `${VAR}` into whatever that client understands. If a client can't express a reference, mcp-sync puts in the value from your environment, but only for user-level files.
 3. Reads the client's current file and compares server by server.
-4. Edits only the server entries it manages. JSON and JSONC files are edited in place with [jsonc-parser](https://github.com/microsoft/node-jsonc-parser), so comments and other settings stay. For Codex's `config.toml` it swaps out just the `[mcp_servers.<name>]` tables, then re-parses the file and refuses to write if anything else changed.
-5. Servers in a client file that aren't in `mcp.yml` are left alone unless you pass `--prune`.
-6. Before writing, each file is copied to `~/.mcp-sync/backups/<timestamp>/`, then replaced with an atomic rename that keeps its permissions.
+4. Edits only the server entries it manages. JSON and JSONC files are edited in place with [jsonc-parser](https://github.com/microsoft/node-jsonc-parser), so comments and other settings stay. For Codex's `config.toml` it swaps out just the `[mcp_servers.<name>]` tables and keeps the comments around them. Either way the result is re-parsed and compared with what was intended; if anything else changed, nothing is written.
+5. Servers in a client file that aren't in `mcp.yml` are left alone unless you pass `--prune`. If a managed entry has keys you added by hand, the dry run says they'll be dropped.
+6. Before writing, each file is copied to `~/.mcp-sync/backups/<timestamp>/`. The new text goes to a temp file next to the real one, and the file is re-read just before it's swapped in: if another program changed it in the meantime, nothing is written. Symlinks (dotfiles setups) are written through to their target, file modes are kept, and read-only files are refused unless you pass `--force`.
+7. If any file fails to write, the ones already written are put back from the backup, so a run changes everything or nothing.
 
 ## Secrets
 
 - `mcp.yml` and project files get committed, so use `${VAR}` references for tokens.
-- If a value in `mcp.yml` looks like a secret (known token prefixes, `Bearer <literal>`, secret-ish key names with literal values, long random strings), project-scope writes are refused until you replace it or pass `--allow-secrets`. User-scope writes go ahead with a warning.
-- `import` swaps literal secrets for `${VAR}` references and prints the variable names to export (never the values). `--keep-secrets` turns that off.
-- Diffs mask literal secrets and any values pulled from your environment.
+- If a value in `mcp.yml` looks like a secret, project-scope writes are refused until you replace it or pass `--allow-secrets`. User-scope writes go ahead with a warning. It checks for known token prefixes, `Bearer <literal>` anywhere in a string (including `--header "Authorization: Bearer ..."` args for `mcp-remote`), `Name: value` header strings, secret-ish key names with literal values, long random strings, `${VAR:-default}` defaults, and tokens in URLs (path segments, `user:pass@`, query params).
+- `import` swaps literal secrets for `${VAR}` references and prints the variable names to export (never the values). A URL with a token in its path or a password becomes `${NAME_URL}` as a whole. `--keep-secrets` turns this off.
+- Diffs mask secret-looking values from `mcp.yml`, from the existing client files, and any values pulled from your environment.
+- A new file that holds values resolved from your environment is created readable only by you (`0600`).
 
 ## Limits
 
@@ -195,7 +199,11 @@ Each writer cites the official doc it follows in a comment at the top of its fil
 - **Cursor and VS Code** predefined variables like `${workspaceFolder}` are passed through to those two clients. Other clients see them as ordinary env vars.
 - Gemini's bare `$VAR` is rewritten as `${VAR}` (same meaning) the first time mcp-sync writes that server.
 - Inserting a server can reflow the line it's inserted after, if that line was a one-line JSON object. The diff shows it.
-- Secret detection is a heuristic. It can miss things and flag things that aren't secrets.
+- Secret detection is a heuristic. It can miss things, and it flags things that aren't secrets (a UUID in a URL path, say). Pass `--allow-secrets` if you're sure.
+- In a Codex table that mcp-sync rewrites, standalone comments are kept but moved below the new table, and comments at the end of a key line (`x = 1 # note`) are lost.
+- `restore` undoes the most recent write, whichever project it was in. It lists the files first, so check the list before adding `--yes`.
+- The check for files changed by another program happens just before each file is swapped in. A write that lands in the few milliseconds after that check can still be lost.
+- Gemini's MCP page only mentions `${VAR}` expansion in `env`; its configuration reference says every string in `settings.json` is expanded. mcp-sync relies on the reference for `headers` and `url`.
 - OAuth client settings and other auth blocks aren't modelled. Put them under `overrides.<client>.native`.
 
 ## Related

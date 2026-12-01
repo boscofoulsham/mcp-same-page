@@ -23,6 +23,7 @@ Usage:
   npx mcp-sync import --from <id>   create mcp.yml from a client's existing config
   npx mcp-sync clients              list supported clients and their config paths
   npx mcp-sync restore [--yes]      put back the files from the last write
+                                    (files changed since are skipped unless --force)
 
 Options:
   --only <ids>        comma-separated clients, e.g. --only codex,cursor
@@ -32,12 +33,13 @@ Options:
   --prune             also remove servers that are not in mcp.yml
   --allow-secrets     write literal secrets into project files anyway
   --yes, -y           actually write files
+  --force             write read-only files; restore files changed since the write
   --no-color          plain output
 
 Import options:
   --from <id>         client to read from
   --out <file>        where to write (default ./mcp.yml, or the --user path)
-  --force             overwrite an existing mcp.yml (it is backed up first)
+  --force             replace an existing mcp.yml (it is backed up first)
   --keep-secrets      keep literal secrets instead of swapping in \${VAR} references
 
 Clients: ${CLIENTS.map((c) => c.id).join(', ')}
