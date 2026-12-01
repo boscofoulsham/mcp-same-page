@@ -177,14 +177,15 @@ function runSync(opts, ctx, ui, statusOnly) {
   }
 
   const width = Math.max(...plan.clients.map((p) => p.client.id.length));
+  const fileWidth = Math.max(...plan.clients.map((p) => display(p.file, ctx, cfg.projectDir).length));
   const pending = [];
   for (const p of plan.clients) {
     const id = p.client.id.padEnd(width);
-    const file = display(p.file, ctx, cfg.projectDir);
+    const file = display(p.file, ctx, cfg.projectDir).padEnd(fileWidth);
     let line;
     switch (p.status) {
       case 'in-sync':
-        line = `${c('32', 'ok')}       ${id}  ${file}  (${p.count} server${p.count === 1 ? '' : 's'})`;
+        line = `${c('32', 'ok')}       ${id}  ${file}  in sync (${p.count} server${p.count === 1 ? '' : 's'})`;
         break;
       case 'changed':
       case 'create': {
@@ -198,7 +199,7 @@ function runSync(opts, ctx, ui, statusOnly) {
         line = `${c('2', 'n/a')}      ${id}  ${p.note}`;
         break;
       case 'error':
-        line = `${c('31', 'error')}    ${id}  ${file}  ${p.error}`;
+        line = `${c('31', 'error')}    ${id}  ${file.trim()}  ${p.error}`;
         break;
     }
     out(line);
