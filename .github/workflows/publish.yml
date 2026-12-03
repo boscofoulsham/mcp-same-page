@@ -21,6 +21,7 @@ jobs:
           node-version: 24
           registry-url: https://registry.npmjs.org
       - run: npm install -g npm@latest
+      - run: npm ci
       - run: npm test
       # Stages the release; Bosco approves it with 2FA on npmjs.com > Staged Packages.
       - run: npm stage publish --provenance --access public
