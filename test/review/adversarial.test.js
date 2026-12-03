@@ -482,10 +482,14 @@ test('review: if writing the 2nd file fails, mcp-same-page reports it cleanly an
 
 test('review: a new user-level file that holds secrets resolved from the environment is not world-readable', () => {
   const sb = sandbox();
-  fs.mkdirSync(path.join(sb.home, '.config', 'Claude'), { recursive: true });
+  // Claude Desktop keeps its config in a different folder on each OS (src/clients/claude-desktop.js).
+  const desktopDir = process.platform === 'darwin'
+    ? path.join(sb.home, 'Library', 'Application Support', 'Claude')
+    : path.join(sb.home, '.config', 'Claude');
+  fs.mkdirSync(desktopDir, { recursive: true });
   put(userYml(sb), 'clients: [claude-desktop]\nservers:\n  gh:\n    command: npx\n    env:\n      GITHUB_TOKEN: ${GITHUB_TOKEN}\n');
   const r = run(sb, ['--user', '--yes'], { GITHUB_TOKEN: 'ghp_fromenvironmentabcdefghijklmnop12' });
   assert.equal(r.code, 0, r.out);
-  const mode = fs.statSync(path.join(sb.home, '.config', 'Claude', 'claude_desktop_config.json')).mode & 0o777;
+  const mode = fs.statSync(path.join(desktopDir, 'claude_desktop_config.json')).mode & 0o777;
   assert.equal(mode & 0o077, 0, `created with mode ${mode.toString(8)}`);
 });
