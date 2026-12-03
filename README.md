@@ -90,7 +90,7 @@ Note the same `${GITHUB_TOKEN}` came out as `bearer_token_env_var` for Codex and
 
 ## Quickstart
 
-Needs Node 18 or newer.
+Needs Node 22 or newer.
 
 ```sh
 cd your-project

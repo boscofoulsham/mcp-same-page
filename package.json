@@ -16,7 +16,7 @@
     "test": "node --test test/*.test.js test/review/*.test.js"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=22"
   },
   "repository": {
     "type": "git",
