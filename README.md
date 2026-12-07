@@ -4,6 +4,8 @@ Get every coding agent on the same page about your MCP servers.
 
 Write your MCP servers once in `mcp.yml`, then run `npx mcp-same-page` to put them in every agent client you use, each in that client's own format.
 
+**Want to try it?** Follow the [Quick start](#quick-start-about-5-minutes).
+
 ## Why
 
 Every client keeps MCP servers in a different file with a different shape: `mcpServers` in `.mcp.json`, `[mcp_servers.x]` tables in Codex's `config.toml`, `servers` in `.vscode/mcp.json`, `mcp.servers` in opencode, `context_servers` in Zed. Env var syntax differs too (`${VAR}`, `${env:VAR}`, `{env:VAR}`, or nothing). Adding one server means editing five files by hand.
@@ -88,33 +90,119 @@ Everything is in sync.
 
 Note the same `${GITHUB_TOKEN}` came out as `bearer_token_env_var` for Codex and stayed `${GITHUB_TOKEN}` for Gemini, while Cursor had it as `${env:GITHUB_TOKEN}`.
 
-## Quickstart
+## Quick start (about 5 minutes)
 
-Needs Node 22 or newer.
+**You need:** [Node.js 22 or newer](https://nodejs.org/en/download) and a coding agent that uses MCP, such as [Claude Code](https://code.claude.com/docs/en/overview) or Claude Desktop. No API key and no account. mcp-same-page only edits config files on your machine.
+
+### 1. Check Node
 
 ```sh
-cd your-project
-npx mcp-same-page import --from claude-code   # or cursor, codex, gemini, vscode, ...
-npx mcp-same-page                             # dry run: per-client diff, writes nothing
-npx mcp-same-page --yes                       # write it
+node --version
 ```
 
-No existing config? Create `mcp.yml` by hand:
+It should print `v22` or higher. If not, install the current LTS from [nodejs.org](https://nodejs.org/en/download).
+
+### 2. Get the code (optional)
+
+You can skip this step. The next steps use `npx`, which fetches the published package. Clone the repo only if you want to read the source or run it from a checkout:
+
+```sh
+git clone https://github.com/boscofoulsham/mcp-same-page.git
+cd mcp-same-page
+npm install
+npm test
+```
+
+From a checkout, replace `npx mcp-same-page` below with `node /path/to/mcp-same-page/bin/mcp-same-page.js`.
+
+### 3. Make a practice folder
+
+```sh
+mkdir mcp-try && cd mcp-try
+```
+
+### 4. Describe your servers once
+
+Create a file called `mcp.yml` in that folder:
 
 ```yaml
+clients: [claude-code]
 servers:
-  github:
-    url: https://api.githubcopilot.com/mcp/
-    headers:
-      Authorization: Bearer ${GITHUB_TOKEN}
   filesystem:
     command: npx
     args: ["-y", "@modelcontextprotocol/server-filesystem", "."]
 ```
 
-mcp-same-page writes to the clients it finds installed on your machine. Add a `clients:` list (see below) to pick them yourself.
+Using Claude Desktop instead? Use `clients: [claude-desktop]` and add `--user` to every command below. Put the file at `~/.config/mcp-same-page/mcp.yml`, since Claude Desktop only has a user-level config.
 
-For your user-level (global) configs instead of one project, add `--user`. That reads `~/.config/mcp-same-page/mcp.yml` and writes files such as `~/.claude.json`, `~/.codex/config.toml` and Claude Desktop's config.
+Already have servers set up in an agent? Skip the file and run `npx mcp-same-page import --from claude-code` (or `cursor`, `codex`, `gemini`, `vscode`). It builds `mcp.yml` for you and leaves the source file alone.
+
+### 5. Preview, then write
+
+```sh
+npx mcp-same-page          # dry run: shows the diff, writes nothing
+npx mcp-same-page --yes    # writes the files, after backing them up
+npx mcp-same-page status   # confirms everything matches
+```
+
+### 6. Register it with Claude
+
+For Claude Code, start it in the same folder. It reads `.mcp.json` from there. Type `/mcp` to see the `filesystem` server. Claude Code may ask you to approve a project server the first time.
+
+For Claude Desktop, quit and reopen the app so it reloads its config.
+
+### Try it
+
+The dry run in step 5 prints this (real output):
+
+```console
+$ npx mcp-same-page
+mcp.yml · 1 server · project scope
+
+create   claude-code  .mcp.json  +filesystem
+
+--- .mcp.json (Claude Code) new file
+@@ -0,0 +1,13 @@
++{
++  "mcpServers": {
++    "filesystem": {
++      "type": "stdio",
++      "command": "npx",
++      "args": [
++        "-y",
++        "@modelcontextprotocol/server-filesystem",
++        "."
++      ]
++    }
++  }
++}
+
+Dry run: nothing written. Run `npx mcp-same-page --yes` to write 1 file.
+```
+
+After `--yes` and `status`, you should see:
+
+```console
+ok       claude-code  .mcp.json  in sync (1 server)
+
+Everything is in sync.
+```
+
+Changed your mind? `npx mcp-same-page restore --yes` puts the old files back.
+
+### If something goes wrong
+
+| What you see | Fix |
+| --- | --- |
+| `no mcp.yml in this folder` | Run the command from the folder that holds `mcp.yml`, or pass `--config <file>`. |
+| `No clients selected` | No supported client was detected. Add a `clients:` list to `mcp.yml`, or pass `--only claude-code`. |
+| `unknown client "..."` | Use an id from `npx mcp-same-page clients`. |
+| `... does not exist` after `import` | That client has no config at that path yet. Check the paths with `npx mcp-same-page clients`. |
+| `npm` warns about the Node version, or the CLI will not start | Node is older than 22. Install a newer one and run `node --version` again. |
+| Writes are refused because a value looks like a secret | Use a `${VAR}` reference in `mcp.yml` instead of the token. See [Secrets](#secrets). |
+| Nothing shows up in the agent | Restart the agent, then check again. Claude Desktop only reads user-level config, so use `--user`. |
+
+For your user-level (global) configs instead of one project, add `--user`. That reads `~/.config/mcp-same-page/mcp.yml` and writes files such as `~/.claude.json`, `~/.codex/config.toml` and Claude Desktop's config. See [Commands](#commands) and [mcp.yml](#mcpyml) for everything else.
 
 ## Commands
 
